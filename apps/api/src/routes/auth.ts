@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { Request, Response, NextFunction, Router } from 'express';
 import {
   register,
   verifyEmail,
@@ -13,7 +13,7 @@ import {
   completeOnboarding,
   googleCallback,
 } from '../controllers/auth.controller';
-import passport from '../config/passport';
+import passport, { isGoogleOAuthEnabled } from '../config/passport';
 import { requireAuth } from '../middleware/auth';
 import {
   loginLimiter,
@@ -24,6 +24,14 @@ import {
 } from '../middleware/rateLimiter';
 
 const router = Router();
+
+function requireGoogleOAuth(_req: Request, res: Response, next: NextFunction) {
+  if (!isGoogleOAuthEnabled) {
+    res.status(503).json({ error: 'Google OAuth is not configured on this server', code: 'OAUTH_DISABLED' });
+    return;
+  }
+  next();
+}
 
 // Registration
 router.post('/auth/register', registerLimiter, register);
@@ -44,8 +52,8 @@ router.post('/auth/magic-link', sendMagicLink);
 router.get('/auth/magic', verifyMagicLink);
 
 // Google OAuth
-router.get('/auth/google', passport.authenticate('google', { scope: ['profile', 'email'] }));
-router.get('/auth/google/callback', passport.authenticate('google', { session: false }), googleCallback);
+router.get('/auth/google', requireGoogleOAuth, passport.authenticate('google', { scope: ['profile', 'email'] }));
+router.get('/auth/google/callback', requireGoogleOAuth, passport.authenticate('google', { session: false }), googleCallback);
 
 // Onboarding (requires auth)
 router.post('/auth/onboarding', requireAuth, completeOnboarding);

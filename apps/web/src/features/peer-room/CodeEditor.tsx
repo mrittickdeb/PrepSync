@@ -78,7 +78,6 @@ export default function CodeEditor({
       provider.destroy();
       doc.destroy();
     };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [roomId, user?.name]);
 
   // Dynamically update model language to prevent Monaco model recreation and keep Yjs binding alive

@@ -177,6 +177,7 @@ export default function Whiteboard({ roomId, initialState }: WhiteboardProps) {
     undoStack.current = []; redoStack.current = [];
     setCanUndo(false); setCanRedo(false);
     setSlideThumbs(prev => [...prev, '']);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pages, currentPage, saveCurrentPage, clearCanvas]);
 
   const deletePage = useCallback((idx: number) => {
@@ -201,6 +202,7 @@ export default function Whiteboard({ roomId, initialState }: WhiteboardProps) {
     setPages(newPages);
     setSlideThumbs(newThumbs);
     switchPage(idx + 1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pages, slideThumbs, currentPage, saveCurrentPage, switchPage]);
 
   const updateThumbnail = useCallback((idx: number) => {
@@ -368,6 +370,7 @@ export default function Whiteboard({ roomId, initialState }: WhiteboardProps) {
       socket.off('whiteboard:request-state', handleRequestState);
       socket.off('whiteboard:state', handleState);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [roomId, clearCanvas]);
 
   // ─── Zoom with scroll ──────────────────────────────────

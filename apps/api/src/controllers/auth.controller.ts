@@ -387,23 +387,30 @@ export async function logout(
   try {
     const refreshToken = req.cookies?.refreshToken;
 
+    // Clear cookie immediately with matching attributes
+    res.clearCookie('refreshToken', {
+      httpOnly: true,
+      secure: env.NODE_ENV === 'production',
+      sameSite: env.NODE_ENV === 'production' ? 'none' : 'lax',
+      path: '/',
+    });
+
     if (refreshToken) {
-      // Find and atomically remove the refresh token
-      const users = await User.find({});
-      for (const user of users) {
+      // Only check users that actually have active refresh tokens
+      const users = await User.find({ 'refreshTokens.0': { $exists: true } }).select('_id refreshTokens');
+      outer: for (const user of users) {
         for (const tokenObj of user.refreshTokens) {
           const isMatch = await compareToken(refreshToken, tokenObj.tokenHash);
           if (isMatch) {
             await User.findByIdAndUpdate(user._id, {
-              $pull: { refreshTokens: { tokenHash: tokenObj.tokenHash } }
+              $pull: { refreshTokens: { tokenHash: tokenObj.tokenHash } },
             });
-            break;
+            break outer;
           }
         }
       }
     }
 
-    res.clearCookie('refreshToken', { path: '/' });
     res.json({ message: 'Logged out successfully' });
   } catch (error) {
     next(error);

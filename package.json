@@ -10,10 +10,16 @@
     "build:web": "pnpm --filter web build",
     "build:api": "pnpm --filter shared build && pnpm --filter api build",
     "lint": "pnpm --parallel --filter web --filter api lint",
+    "test": "pnpm --filter api test",
+    "test:e2e": "playwright test",
     "clean": "pnpm --parallel -r exec rm -rf node_modules dist"
   },
   "engines": {
     "node": ">=18.0.0",
     "pnpm": ">=8.0.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.2",
+    "vitest": "^5.1.2"
   }
 }

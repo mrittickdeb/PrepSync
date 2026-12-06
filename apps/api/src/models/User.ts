@@ -19,6 +19,9 @@ export interface IUser extends Document {
   googleId?: string;
   name: string;
   avatarUrl?: string;
+  bio?: string;
+  githubUrl?: string;
+  linkedinUrl?: string;
   emailVerified: boolean;
   onboardingComplete: boolean;
   goal?: UserGoal;
@@ -83,6 +86,9 @@ const userSchema = new Schema<IUser>(
       maxlength: 60,
     },
     avatarUrl: { type: String },
+    bio: { type: String, maxlength: 240, default: '' },
+    githubUrl: { type: String, maxlength: 200, default: '' },
+    linkedinUrl: { type: String, maxlength: 200, default: '' },
     emailVerified: { type: Boolean, default: false },
     onboardingComplete: { type: Boolean, default: false },
     goal: {

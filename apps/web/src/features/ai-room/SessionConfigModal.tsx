@@ -70,7 +70,7 @@ export default function SessionConfigModal({ isOpen, onClose }: SessionConfigMod
           <label className="text-body text-text-primary font-sans font-medium mb-3 block">
             Domain
           </label>
-          <div className="grid grid-cols-5 gap-2">
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
             {DOMAINS.map((d) => (
               <button
                 key={d}
@@ -94,7 +94,7 @@ export default function SessionConfigModal({ isOpen, onClose }: SessionConfigMod
           <label className="text-body text-text-primary font-sans font-medium mb-3 block">
             Difficulty
           </label>
-          <div className="grid grid-cols-4 gap-2">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
             {DIFFICULTIES.map((d) => (
               <button
                 key={d}

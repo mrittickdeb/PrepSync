@@ -1,747 +1,525 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useCallback } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import PageWrapper from '@/components/layout/PageWrapper';
 import Avatar from '@/components/ui/Avatar';
 import Spinner from '@/components/ui/Spinner';
-import { socialService, PostInfo, CommentInfo, SuggestionInfo, TrendingHashtag, Attachment } from '@/services/social.service';
-import { uploadToCloudinary, getAttachmentType, validateFile } from '@/services/upload.service';
+import { useToast } from '@/components/ui/Toast';
+import {
+  FeedTab,
+  PostInfo,
+  SuggestionInfo,
+  TrendingHashtag,
+  socialService,
+} from '@/services/social.service';
 import { useAuthStore } from '@/stores/authStore';
+import PostComposer from './PostComposer';
+import PostCard from './PostCard';
+import PeerProfileModal from './PeerProfileModal';
+import { FEED_CATEGORIES, formatCompactCount, toHandle } from './feedUtils';
 
-type FeedTab = 'foryou' | 'following';
+const TAB_ITEMS: { id: FeedTab; label: string }[] = [
+  { id: 'foryou', label: 'For You' },
+  { id: 'following', label: 'Following' },
+  { id: 'top', label: 'Top' },
+  { id: 'bookmarks', label: 'Bookmarks' },
+];
 
 export default function SocialFeedPage() {
   const currentUser = useAuthStore((s) => s.user);
+  const { toast } = useToast();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const highlightedPostId = searchParams.get('post');
+
   const [posts, setPosts] = useState<PostInfo[]>([]);
+  const [hasMore, setHasMore] = useState(false);
+  const [page, setPage] = useState(1);
+  const [loadingPosts, setLoadingPosts] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+
+  const [activeTab, setActiveTab] = useState<FeedTab>('foryou');
+  const [selectedCategory, setSelectedCategory] = useState<string>('All');
+  const [hashtagFilter, setHashtagFilter] = useState<string | null>(null);
+  const [searchInput, setSearchInput] = useState('');
+  const [appliedSearch, setAppliedSearch] = useState('');
+
   const [suggestions, setSuggestions] = useState<SuggestionInfo[]>([]);
   const [trending, setTrending] = useState<TrendingHashtag[]>([]);
-  const [loadingPosts, setLoadingPosts] = useState(true);
-  const [submittingPost, setSubmittingPost] = useState(false);
-  const [postContent, setPostContent] = useState('');
-  const [activeTab, setActiveTab] = useState<FeedTab>('foryou');
-  const [hashtagFilter, setHashtagFilter] = useState<string | null>(null);
+  const [followingIds, setFollowingIds] = useState<Set<string>>(new Set());
 
-  // Media attachments for composer
-  const [pendingAttachments, setPendingAttachments] = useState<Attachment[]>([]);
-  const [uploading, setUploading] = useState(false);
-  const [uploadProgress, setUploadProgress] = useState(0);
-  const mediaInputRef = useRef<HTMLInputElement>(null);
+  // Modals
+  const [profileUserId, setProfileUserId] = useState<string | null>(null);
+  const [quoteTarget, setQuoteTarget] = useState<PostInfo | null>(null);
+  const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
 
-  // Poll creator
-  const [isPollMode, setIsPollMode] = useState(false);
-  const [pollOptions, setPollOptions] = useState(['', '']);
+  const syncFollowingFromSuggestions = useCallback(
+    (sugs: SuggestionInfo[], fetchedPosts: PostInfo[], merge = false) => {
+      if (!currentUser?._id) return;
+      setFollowingIds((prev) => {
+        const next = merge ? new Set(prev) : new Set<string>();
+        sugs.forEach((s) => {
+          if (s.followers?.includes(currentUser._id)) next.add(s._id);
+        });
+        fetchedPosts.forEach((p) => {
+          if (p.author?.followers?.includes(currentUser._id)) next.add(p.author._id);
+        });
+        return next;
+      });
+    },
+    [currentUser?._id],
+  );
 
-  // Comments state
-  const [postComments, setPostComments] = useState<Record<string, CommentInfo[]>>({});
-  const [expandedComments, setExpandedComments] = useState<Record<string, boolean>>({});
-  const [commentInputs, setCommentInputs] = useState<Record<string, string>>({});
-  const [loadingComments, setLoadingComments] = useState<Record<string, boolean>>({});
+  const fetchFeed = useCallback(
+    async (pageToLoad = 1, append = false) => {
+      try {
+        if (append) {
+          setLoadingMore(true);
+        } else {
+          setLoadingPosts(true);
+        }
+
+        if (hashtagFilter) {
+          const hashtagPosts = await socialService.getPostsByHashtag(hashtagFilter);
+          setPosts(hashtagPosts);
+          setHasMore(false);
+          syncFollowingFromSuggestions(suggestions, hashtagPosts);
+          return;
+        }
+
+        const [feedRes, suggestionsData, trendingData] = await Promise.all([
+          socialService.getFeedPaginated({
+            tab: activeTab,
+            category: selectedCategory,
+            q: appliedSearch,
+            page: pageToLoad,
+            limit: 20,
+          }),
+          pageToLoad === 1 ? socialService.getFollowSuggestions() : Promise.resolve(suggestions),
+          pageToLoad === 1 ? socialService.getTrendingHashtags() : Promise.resolve(trending),
+        ]);
+
+        let mergedPosts = append ? [...posts, ...feedRes.posts] : feedRes.posts;
+
+        // If deep-linked via ?post=id on first load, ensure that post is visible at top
+        if (pageToLoad === 1 && highlightedPostId && !mergedPosts.some((p) => p._id === highlightedPostId)) {
+          try {
+            const linkedPost = await socialService.getPostById(highlightedPostId);
+            mergedPosts = [linkedPost, ...mergedPosts];
+          } catch {
+            // Ignore missing deep-linked post
+          }
+        }
+
+        setPosts(mergedPosts);
+        setHasMore(feedRes.hasMore);
+        setPage(pageToLoad);
+
+        if (pageToLoad === 1) {
+          setSuggestions(suggestionsData);
+          setTrending(trendingData);
+          syncFollowingFromSuggestions(suggestionsData, mergedPosts, false);
+        } else {
+          syncFollowingFromSuggestions([], feedRes.posts, true);
+        }
+      } catch (error) {
+        console.error('Error fetching feed:', error);
+        toast('error', 'Failed to load feed.');
+      } finally {
+        setLoadingPosts(false);
+        setLoadingMore(false);
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [activeTab, selectedCategory, hashtagFilter, appliedSearch, highlightedPostId],
+  );
 
   useEffect(() => {
-    fetchData();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTab, hashtagFilter]);
-
-  const fetchData = async () => {
-    try {
-      setLoadingPosts(true);
-
-      if (hashtagFilter) {
-        const hashtagPosts = await socialService.getPostsByHashtag(hashtagFilter);
-        setPosts(hashtagPosts);
-      } else {
-        const [feedData, suggestionsData, trendingData] = await Promise.all([
-          socialService.getFeed(activeTab),
-          socialService.getFollowSuggestions(),
-          socialService.getTrendingHashtags(),
-        ]);
-        setPosts(feedData);
-        setSuggestions(suggestionsData);
-        setTrending(trendingData);
-      }
-    } catch (error) {
-      console.error('Error fetching feed data:', error);
-    } finally {
-      setLoadingPosts(false);
-    }
-  };
-
-  // ─── Post Composer Actions ───
-  const handleCreatePost = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!postContent.trim() || submittingPost) return;
-
-    try {
-      setSubmittingPost(true);
-
-      let poll;
-      if (isPollMode && pollOptions.filter((o) => o.trim()).length >= 2) {
-        poll = { options: pollOptions.filter((o) => o.trim()) };
-      }
-
-      const newPost = await socialService.createPost(postContent.trim(), pendingAttachments, poll);
-      setPosts((prev) => [newPost, ...prev]);
-      setPostContent('');
-      setPendingAttachments([]);
-      setIsPollMode(false);
-      setPollOptions(['', '']);
-    } catch (error) {
-      console.error('Error creating post:', error);
-    } finally {
-      setSubmittingPost(false);
-    }
-  };
-
-  const handleMediaUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
-
-    const file = files[0];
-    const validationError = validateFile(file);
-    if (validationError) {
-      alert(validationError);
-      return;
-    }
-
-    try {
-      setUploading(true);
-      setUploadProgress(0);
-      const result = await uploadToCloudinary(file, (p) => setUploadProgress(p));
-      const fileType = getAttachmentType(file);
-      const att: Attachment = {
-        type: fileType === 'image' ? 'image' : 'video',
-        url: result.url,
-      };
-      setPendingAttachments((prev) => [...prev, att]);
-    } catch (error) {
-      console.error('Upload failed:', error);
-      alert('Upload failed. Please try again.');
-    } finally {
-      setUploading(false);
-      setUploadProgress(0);
-      if (mediaInputRef.current) mediaInputRef.current.value = '';
-    }
-  };
-
-  const removePendingAttachment = (index: number) => {
-    setPendingAttachments((prev) => prev.filter((_, i) => i !== index));
-  };
-
-  // ─── Post Interaction Handlers ───
-  const handleLikePost = async (postId: string) => {
-    try {
-      const result = await socialService.likePost(postId);
-      setPosts((prev) =>
-        prev.map((post) =>
-          post._id === postId ? { ...post, likes: result.likes } : post
-        )
-      );
-    } catch (error) {
-      console.error('Error liking post:', error);
-    }
-  };
-
-  const handleBookmark = async (postId: string) => {
-    try {
-      const result = await socialService.bookmarkPost(postId);
-      setPosts((prev) =>
-        prev.map((post) =>
-          post._id === postId ? { ...post, bookmarks: result.bookmarks } : post
-        )
-      );
-    } catch (error) {
-      console.error('Error bookmarking:', error);
-    }
-  };
-
-  const handleRepost = async (postId: string) => {
-    try {
-      const result = await socialService.repostPost(postId);
-      setPosts((prev) =>
-        prev.map((post) =>
-          post._id === postId ? { ...post, reposts: result.reposts } : post
-        )
-      );
-    } catch (error) {
-      console.error('Error reposting:', error);
-    }
-  };
-
-  const handleDeletePost = async (postId: string) => {
-    if (!confirm('Delete this post? This action cannot be undone.')) return;
-    try {
-      await socialService.deletePost(postId);
-      setPosts((prev) => prev.filter((p) => p._id !== postId));
-    } catch (error) {
-      console.error('Error deleting post:', error);
-    }
-  };
-
-  const handleVotePoll = async (postId: string, optionIndex: number) => {
-    try {
-      const result = await socialService.votePoll(postId, optionIndex);
-      setPosts((prev) =>
-        prev.map((post) =>
-          post._id === postId ? { ...post, poll: result.poll } : post
-        )
-      );
-    } catch (error: any) {
-      const msg = error?.response?.data?.message || 'Failed to vote';
-      alert(msg);
-    }
-  };
-
-  const handleSharePost = async (postId: string) => {
-    const url = `${window.location.origin}/community/feed?post=${postId}`;
-    try {
-      await navigator.clipboard.writeText(url);
-      alert('Link copied to clipboard!');
-    } catch {
-      // Fallback
-      prompt('Copy this link:', url);
-    }
-  };
-
-  // ─── Comment Handlers ───
-  const handleToggleComments = async (postId: string) => {
-    const isExpanded = expandedComments[postId];
-    setExpandedComments((prev) => ({ ...prev, [postId]: !isExpanded }));
-
-    if (!isExpanded && !postComments[postId]) {
-      try {
-        setLoadingComments((prev) => ({ ...prev, [postId]: true }));
-        const comments = await socialService.getComments(postId);
-        setPostComments((prev) => ({ ...prev, [postId]: comments }));
-      } catch (error) {
-        console.error('Error fetching comments:', error);
-      } finally {
-        setLoadingComments((prev) => ({ ...prev, [postId]: false }));
-      }
-    }
-  };
-
-  const handleAddComment = async (postId: string) => {
-    const inputContent = commentInputs[postId] || '';
-    if (!inputContent.trim()) return;
-
-    try {
-      const newComment = await socialService.addComment(postId, inputContent.trim());
-      setPostComments((prev) => ({
-        ...prev,
-        [postId]: [...(prev[postId] || []), newComment],
-      }));
-      setCommentInputs((prev) => ({ ...prev, [postId]: '' }));
-      setPosts((prev) =>
-        prev.map((post) =>
-          post._id === postId ? { ...post, commentsCount: post.commentsCount + 1 } : post
-        )
-      );
-    } catch (error) {
-      console.error('Error adding comment:', error);
-    }
-  };
+    fetchFeed(1, false);
+  }, [fetchFeed]);
 
   const handleToggleFollow = async (targetUserId: string) => {
     try {
       const result = await socialService.followUser(targetUserId);
+      setFollowingIds((prev) => {
+        const next = new Set(prev);
+        if (result.isFollowing) next.add(targetUserId);
+        else next.delete(targetUserId);
+        return next;
+      });
       setSuggestions((prev) =>
         prev.map((sug) =>
           sug._id === targetUserId
-            ? { ...sug, followers: result.isFollowing ? [...sug.followers, currentUser?._id || ''] : sug.followers.filter((id) => id !== currentUser?._id) }
-            : sug
-        )
+            ? {
+                ...sug,
+                followers: result.isFollowing
+                  ? [...sug.followers, currentUser?._id || '']
+                  : sug.followers.filter((id) => id !== currentUser?._id),
+              }
+            : sug,
+        ),
       );
-      const feedData = await socialService.getFeed(activeTab);
-      setPosts(feedData);
-    } catch (error) {
-      console.error('Error toggling follow:', error);
-    }
-  };
-
-  // ─── Helpers ───
-  const formatDate = (dateStr: string) => {
-    const d = new Date(dateStr);
-    const now = new Date();
-    const diffMs = now.getTime() - d.getTime();
-    const diffHrs = Math.floor(diffMs / (1000 * 60 * 60));
-    if (diffHrs < 1) {
-      const diffMins = Math.floor(diffMs / (1000 * 60));
-      return diffMins <= 1 ? 'Just now' : `${diffMins}m`;
-    } else if (diffHrs < 24) {
-      return `${diffHrs}h`;
-    } else {
-      const diffDays = Math.floor(diffHrs / 24);
-      return diffDays < 7 ? `${diffDays}d` : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-    }
-  };
-
-  const formatNumber = (n: number) => {
-    if (n >= 1000000) return `${(n / 1000000).toFixed(1)}M`;
-    if (n >= 1000) return `${(n / 1000).toFixed(1)}K`;
-    return n.toString();
-  };
-
-  const renderContentWithHashtags = (content: string) => {
-    const parts = content.split(/(#\w+)/g);
-    return parts.map((part, i) => {
-      if (part.startsWith('#')) {
-        const tag = part.slice(1).toLowerCase();
-        return (
-          <button
-            key={i}
-            onClick={(e) => { e.stopPropagation(); setHashtagFilter(tag); }}
-            className="text-accent hover:underline cursor-pointer font-semibold"
-          >
-            {part}
-          </button>
-        );
+      if (activeTab === 'following') {
+        fetchFeed(1, false);
       }
-      return <span key={i}>{part}</span>;
-    });
+    } catch {
+      toast('error', 'Could not update follow status.');
+    }
   };
 
-  const getTotalPollVotes = (poll: PostInfo['poll']) => {
-    if (!poll) return 0;
-    return poll.options.reduce((sum, opt) => sum + opt.votes.length, 0);
+  const handleSearchSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setHashtagFilter(null);
+    setAppliedSearch(searchInput.trim());
   };
 
-  const hasUserVoted = (poll: PostInfo['poll']) => {
-    if (!poll || !currentUser) return false;
-    return poll.options.some((opt) => opt.votes.includes(currentUser._id));
+  const clearFilters = () => {
+    setHashtagFilter(null);
+    setSelectedCategory('All');
+    setSearchInput('');
+    setAppliedSearch('');
+    if (highlightedPostId) {
+      searchParams.delete('post');
+      setSearchParams(searchParams, { replace: true });
+    }
   };
 
   return (
-    <PageWrapper>
-      <div className="grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-8 py-6 max-w-5xl mx-auto">
-        {/* ═══ Main Feed Column ═══ */}
-        <div className="flex flex-col gap-5">
-          {/* Feed Header with Tabs */}
-          <div className="flex flex-col gap-0">
-            <div className="flex items-center justify-between">
-              <h1 className="text-display text-text-primary font-sans font-bold">
-                {hashtagFilter ? (
-                  <span className="flex items-center gap-2">
-                    <button onClick={() => setHashtagFilter(null)} className="text-text-muted hover:text-text-primary cursor-pointer">
-                      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="15 18 9 12 15 6" /></svg>
-                    </button>
-                    #{hashtagFilter}
-                  </span>
-                ) : 'Feed'}
-              </h1>
-            </div>
-            {!hashtagFilter && (
-              <div className="flex border-b border-border-subtle mt-3">
-                {(['foryou', 'following'] as FeedTab[]).map((tab) => (
+    <PageWrapper className="max-w-[1160px] px-4 md:px-8 py-4">
+      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_330px] gap-7 items-start">
+        {/* ═══ Main Timeline Column ═══ */}
+        <div className="flex flex-col gap-4 min-w-0">
+          {/* Feed Header + Tabs */}
+          <div className="ps-card rounded-xl overflow-hidden">
+            <div className="px-4 pt-4 pb-2 flex items-center justify-between gap-3">
+              {hashtagFilter ? (
+                <div className="flex items-center gap-2.5">
                   <button
-                    key={tab}
-                    onClick={() => setActiveTab(tab)}
-                    className={`px-6 py-3 text-caption font-sans font-semibold transition-colors cursor-pointer relative ${
-                      activeTab === tab
-                        ? 'text-text-primary'
-                        : 'text-text-muted hover:text-text-secondary hover:bg-bg-surface/50'
+                    type="button"
+                    onClick={() => setHashtagFilter(null)}
+                    className="p-1.5 rounded-full hover:bg-bg-overlay text-text-secondary hover:text-text-primary cursor-pointer"
+                    aria-label="Clear hashtag"
+                  >
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <polyline points="15 18 9 12 15 6" />
+                    </svg>
+                  </button>
+                  <div>
+                    <h2 className="text-title text-text-primary font-sans font-semibold">
+                      #{hashtagFilter}
+                    </h2>
+                    <p className="text-[11px] text-text-muted font-mono">
+                      {posts.length} {posts.length === 1 ? 'post' : 'posts'}
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                <div>
+                  <h2 className="text-title text-text-primary font-sans font-semibold">
+                    Peer Timeline
+                  </h2>
+                  <p className="text-caption text-text-muted font-sans">
+                    Updates, code snippets, and interview takeaways from fellow devs
+                  </p>
+                </div>
+              )}
+
+              {(hashtagFilter || appliedSearch || selectedCategory !== 'All') && (
+                <button
+                  type="button"
+                  onClick={clearFilters}
+                  className="text-caption text-accent hover:underline font-sans font-medium cursor-pointer shrink-0"
+                >
+                  Reset filters
+                </button>
+              )}
+            </div>
+
+            {/* Mobile Search */}
+            <form onSubmit={handleSearchSubmit} className="px-4 pb-2 lg:hidden">
+              <div className="relative">
+                <input
+                  type="text"
+                  value={searchInput}
+                  onChange={(e) => setSearchInput(e.target.value)}
+                  placeholder="Search posts, #tags, or peers..."
+                  className="w-full bg-bg-elevated border border-border-subtle rounded-full pl-9 pr-4 py-1.5 text-caption text-text-primary focus:outline-none focus:border-accent font-sans"
+                />
+                <svg
+                  className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted"
+                  width="14"
+                  height="14"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                >
+                  <circle cx="11" cy="11" r="8" />
+                  <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                </svg>
+              </div>
+            </form>
+
+            {/* Primary Tabs */}
+            {!hashtagFilter && (
+              <div className="grid grid-cols-4 border-t border-b border-border-subtle mt-1">
+                {TAB_ITEMS.map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setActiveTab(tab.id)}
+                    className={`py-3 text-caption font-sans font-semibold transition-colors cursor-pointer relative ${
+                      activeTab === tab.id
+                        ? 'text-text-primary bg-bg-elevated/40'
+                        : 'text-text-muted hover:text-text-secondary hover:bg-bg-overlay/30'
                     }`}
                   >
-                    {tab === 'foryou' ? 'For You' : 'Following'}
-                    {activeTab === tab && (
+                    {tab.label}
+                    {activeTab === tab.id && (
                       <span className="absolute bottom-0 left-1/2 -translate-x-1/2 w-12 h-0.5 bg-accent rounded-full" />
                     )}
                   </button>
                 ))}
               </div>
             )}
-          </div>
 
-          {/* ═══ Rich Post Composer ═══ */}
-          <form onSubmit={handleCreatePost} className="bg-bg-surface border border-border-subtle rounded-xl p-4 flex flex-col gap-3 shadow-sm">
-            <div className="flex items-start gap-3">
-              <Avatar name={currentUser?.name || 'User'} imageUrl={currentUser?.avatarUrl} size="sm" />
-              <textarea
-                value={postContent}
-                onChange={(e) => setPostContent(e.target.value)}
-                placeholder="What's happening in your prep journey?"
-                className="flex-1 bg-transparent border-0 resize-none text-body text-text-primary focus:outline-none focus:ring-0 placeholder:text-text-muted h-16 pt-1 font-sans"
-                maxLength={1000}
-              />
-            </div>
-
-            {/* Media Preview */}
-            {pendingAttachments.length > 0 && (
-              <div className="flex gap-2 flex-wrap pl-12">
-                {pendingAttachments.map((att, i) => (
-                  <div key={i} className="relative group">
-                    {att.type === 'image' ? (
-                      <img src={att.url} alt="" className="w-20 h-20 object-cover rounded-lg border border-border-subtle" />
-                    ) : (
-                      <video src={att.url} className="w-20 h-20 object-cover rounded-lg border border-border-subtle" />
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => removePendingAttachment(i)}
-                      className="absolute -top-1.5 -right-1.5 w-5 h-5 bg-[#D32F2F] text-white rounded-full flex items-center justify-center text-[10px] opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
-                    >
-                      ×
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {/* Upload Progress */}
-            {uploading && (
-              <div className="pl-12">
-                <div className="h-1.5 bg-bg-elevated rounded-full overflow-hidden">
-                  <div className="h-full bg-accent rounded-full transition-all" style={{ width: `${uploadProgress}%` }} />
-                </div>
-                <p className="text-[10px] text-text-muted font-mono mt-1">{uploadProgress}% uploading...</p>
-              </div>
-            )}
-
-            {/* Poll Creator */}
-            {isPollMode && (
-              <div className="pl-12 flex flex-col gap-2">
-                <div className="border border-accent/30 rounded-lg p-3 bg-accent/5">
-                  <p className="text-[11px] text-accent font-sans font-bold mb-2">📊 Create a Poll</p>
-                  {pollOptions.map((opt, i) => (
-                    <div key={i} className="flex items-center gap-2 mb-1.5">
-                      <input
-                        type="text"
-                        value={opt}
-                        onChange={(e) => {
-                          const updated = [...pollOptions];
-                          updated[i] = e.target.value;
-                          setPollOptions(updated);
-                        }}
-                        placeholder={`Option ${i + 1}`}
-                        className="flex-1 bg-bg-elevated border border-border-subtle rounded-md px-3 py-1.5 text-caption text-text-primary focus:outline-none focus:border-accent font-sans"
-                        maxLength={60}
-                      />
-                      {pollOptions.length > 2 && (
-                        <button type="button" onClick={() => setPollOptions((prev) => prev.filter((_, idx) => idx !== i))}
-                          className="text-text-muted hover:text-[#D32F2F] cursor-pointer text-caption">×</button>
-                      )}
-                    </div>
-                  ))}
-                  {pollOptions.length < 4 && (
-                    <button type="button" onClick={() => setPollOptions((prev) => [...prev, ''])}
-                      className="text-[11px] text-accent font-sans font-semibold hover:underline cursor-pointer mt-1">+ Add option</button>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {/* Composer Toolbar */}
-            <div className="flex items-center justify-between border-t border-border-subtle/50 pt-3 pl-12">
-              <div className="flex items-center gap-1">
-                {/* Image/Video Upload */}
-                <button type="button" onClick={() => mediaInputRef.current?.click()} disabled={uploading || isPollMode}
-                  className="p-2 rounded-lg hover:bg-accent/10 text-accent transition-colors cursor-pointer disabled:opacity-40" title="Add photo/video">
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="3" width="18" height="18" rx="2" ry="2" /><circle cx="8.5" cy="8.5" r="1.5" /><polyline points="21 15 16 10 5 21" /></svg>
-                </button>
-                <input ref={mediaInputRef} type="file" accept="image/*,video/*" className="hidden" onChange={handleMediaUpload} />
-
-                {/* Poll toggle */}
-                <button type="button" onClick={() => { setIsPollMode(!isPollMode); setPendingAttachments([]); }}
-                  className={`p-2 rounded-lg transition-colors cursor-pointer ${isPollMode ? 'bg-accent/20 text-accent' : 'hover:bg-accent/10 text-accent'}`} title="Create poll">
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="3" width="6" height="18" rx="1" /><rect x="11" y="8" width="6" height="13" rx="1" /><rect x="19" y="13" width="2" height="8" rx="1" /></svg>
-                </button>
-              </div>
-
-              <div className="flex items-center gap-3">
-                {/* Character count with progress ring */}
-                <div className="relative w-7 h-7">
-                  <svg viewBox="0 0 36 36" className="w-full h-full -rotate-90">
-                    <circle cx="18" cy="18" r="15" fill="none" stroke="var(--border-subtle)" strokeWidth="2.5" />
-                    <circle cx="18" cy="18" r="15" fill="none"
-                      stroke={postContent.length > 900 ? '#D32F2F' : postContent.length > 700 ? '#F59E0B' : 'var(--accent)'}
-                      strokeWidth="2.5" strokeDasharray={`${(postContent.length / 1000) * 94.2} 94.2`} strokeLinecap="round" />
-                  </svg>
-                  {postContent.length > 800 && (
-                    <span className={`absolute inset-0 flex items-center justify-center text-[8px] font-mono font-bold ${postContent.length > 900 ? 'text-[#D32F2F]' : 'text-text-muted'}`}>
-                      {1000 - postContent.length}
-                    </span>
-                  )}
-                </div>
-
-                <button type="submit" disabled={!postContent.trim() || submittingPost || uploading}
-                  className="px-5 py-1.5 bg-accent disabled:bg-accent/40 text-text-inverse rounded-full text-caption font-sans font-bold hover:bg-accent/90 transition-colors cursor-pointer">
-                  {submittingPost ? 'Posting...' : 'Post'}
-                </button>
-              </div>
-            </div>
-          </form>
-
-          {/* ═══ Feed Timeline ═══ */}
-          {loadingPosts ? (
-            <div className="flex items-center justify-center py-16"><Spinner size="lg" /></div>
-          ) : posts.length === 0 ? (
-            <div className="bg-bg-surface border border-border-subtle rounded-xl p-12 text-center flex flex-col gap-2">
-              <p className="text-body text-text-primary font-sans font-semibold">
-                {hashtagFilter ? `No posts with #${hashtagFilter}` : 'Feed is empty'}
-              </p>
-              <p className="text-caption text-text-secondary font-sans leading-relaxed">
-                {hashtagFilter ? 'Try a different hashtag or check trending topics.' : 'Follow users or write a post to populate your timeline.'}
-              </p>
-            </div>
-          ) : (
-            <div className="flex flex-col gap-0">
-              {posts.map((post) => {
-                const userHasLiked = post.likes.includes(currentUser?._id || '');
-                const userHasBookmarked = (post.bookmarks || []).includes(currentUser?._id || '');
-                const userHasReposted = (post.reposts || []).includes(currentUser?._id || '');
-                const isOwnPost = post.author._id === currentUser?._id;
-                const isCommentsOpen = expandedComments[post._id];
-                const comments = postComments[post._id] || [];
-                const isLoadingComments = loadingComments[post._id];
-
-                return (
-                  <div key={post._id} className="bg-bg-surface border border-border-subtle border-b-0 last:border-b first:rounded-t-xl last:rounded-b-xl p-5 flex flex-col gap-3 hover:bg-bg-overlay/30 transition-colors">
-                    {/* Repost indicator */}
-                    {userHasReposted && (
-                      <p className="text-[10px] text-text-muted font-sans font-medium pl-10 flex items-center gap-1">
-                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="17 1 21 5 17 9" /><path d="M3 11V9a4 4 0 0 1 4-4h14" /><polyline points="7 23 3 19 7 15" /><path d="M21 13v2a4 4 0 0 1-4 4H3" /></svg>
-                        You reposted
-                      </p>
-                    )}
-
-                    {/* Post Author */}
-                    <div className="flex items-start justify-between">
-                      <div className="flex gap-3">
-                        <Avatar name={post.author.name} imageUrl={post.author.avatarUrl} size="sm" />
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <h4 className="text-body text-text-primary font-sans font-bold leading-tight">{post.author.name}</h4>
-                            {post.author.readinessIndex?.overall !== undefined && (
-                              <span className="text-[9px] bg-accent/15 text-accent px-1.5 py-0.5 rounded-full font-mono font-bold">
-                                {post.author.readinessIndex.overall}
-                              </span>
-                            )}
-                            <span className="text-[10px] text-text-muted font-mono">· {formatDate(post.createdAt)}</span>
-                          </div>
-                          {post.author.followers && (
-                            <p className="text-[10px] text-text-muted font-sans">
-                              {formatNumber(post.author.followers.length)} followers
-                            </p>
-                          )}
-                        </div>
-                      </div>
-
-                      {/* Post Menu */}
-                      {isOwnPost && (
-                        <button onClick={() => handleDeletePost(post._id)}
-                          className="text-text-muted hover:text-[#D32F2F] transition-colors cursor-pointer p-1" title="Delete post">
-                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="3 6 5 6 21 6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></svg>
-                        </button>
-                      )}
-                    </div>
-
-                    {/* Post Content with clickable hashtags */}
-                    <p className="text-body text-text-primary font-sans leading-relaxed whitespace-pre-wrap pl-11">
-                      {renderContentWithHashtags(post.content)}
-                    </p>
-
-                    {/* Media Gallery */}
-                    {post.attachments && post.attachments.length > 0 && (
-                      <div className={`pl-11 grid gap-1 rounded-xl overflow-hidden ${post.attachments.length === 1 ? 'grid-cols-1' : 'grid-cols-2'}`}>
-                        {post.attachments.map((att, i) => (
-                          att.type === 'image' ? (
-                            <img key={i} src={att.url} alt="" className="w-full max-h-80 object-cover rounded-lg border border-border-subtle" />
-                          ) : (
-                            <video key={i} src={att.url} controls className="w-full max-h-80 rounded-lg border border-border-subtle" />
-                          )
-                        ))}
-                      </div>
-                    )}
-
-                    {/* Poll Rendering */}
-                    {post.postType === 'poll' && post.poll && (
-                      <div className="pl-11 flex flex-col gap-2">
-                        {(() => {
-                          const totalVotes = getTotalPollVotes(post.poll);
-                          const voted = hasUserVoted(post.poll);
-                          return post.poll!.options.map((opt, i) => {
-                            const votePercent = totalVotes > 0 ? Math.round((opt.votes.length / totalVotes) * 100) : 0;
-                            const userVotedThis = opt.votes.includes(currentUser?._id || '');
-                            return (
-                              <button key={i} onClick={() => !voted && handleVotePoll(post._id, i)} disabled={voted}
-                                className={`relative w-full text-left px-4 py-2.5 rounded-lg border transition-all cursor-pointer ${
-                                  voted
-                                    ? userVotedThis ? 'border-accent bg-accent/5' : 'border-border-subtle'
-                                    : 'border-border-subtle hover:border-accent hover:bg-accent/5'
-                                }`}
-                              >
-                                {voted && (
-                                  <div className="absolute inset-0 rounded-lg bg-accent/10 transition-all" style={{ width: `${votePercent}%` }} />
-                                )}
-                                <div className="relative flex items-center justify-between">
-                                  <span className="text-caption text-text-primary font-sans font-semibold flex items-center gap-1.5">
-                                    {userVotedThis && <span className="text-accent">✓</span>}
-                                    {opt.text}
-                                  </span>
-                                  {voted && <span className="text-[11px] text-text-muted font-mono font-bold">{votePercent}%</span>}
-                                </div>
-                              </button>
-                            );
-                          });
-                        })()}
-                        <p className="text-[10px] text-text-muted font-sans">
-                          {formatNumber(getTotalPollVotes(post.poll))} votes
-                          {post.poll.expiresAt && ` · ${new Date(post.poll.expiresAt) > new Date() ? 'Active' : 'Ended'}`}
-                        </p>
-                      </div>
-                    )}
-
-                    {/* Interaction Buttons Row */}
-                    <div className="flex items-center justify-between pl-11 pt-1 text-text-muted">
-                      {/* Comment */}
-                      <button onClick={() => handleToggleComments(post._id)}
-                        className={`flex items-center gap-1.5 text-[12px] font-sans transition-colors cursor-pointer group ${isCommentsOpen ? 'text-accent font-semibold' : 'hover:text-accent'}`}>
-                        <div className="p-1.5 rounded-full group-hover:bg-accent/10 transition-colors">
-                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>
-                        </div>
-                        {post.commentsCount > 0 && <span>{formatNumber(post.commentsCount)}</span>}
-                      </button>
-
-                      {/* Repost */}
-                      <button onClick={() => handleRepost(post._id)}
-                        className={`flex items-center gap-1.5 text-[12px] font-sans transition-colors cursor-pointer group ${userHasReposted ? 'text-green-500 font-semibold' : 'hover:text-green-500'}`}>
-                        <div className="p-1.5 rounded-full group-hover:bg-green-500/10 transition-colors">
-                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="17 1 21 5 17 9" /><path d="M3 11V9a4 4 0 0 1 4-4h14" /><polyline points="7 23 3 19 7 15" /><path d="M21 13v2a4 4 0 0 1-4 4H3" /></svg>
-                        </div>
-                        {(post.reposts || []).length > 0 && <span>{formatNumber(post.reposts.length)}</span>}
-                      </button>
-
-                      {/* Like */}
-                      <button onClick={() => handleLikePost(post._id)}
-                        className={`flex items-center gap-1.5 text-[12px] font-sans transition-colors cursor-pointer group ${userHasLiked ? 'text-[#D32F2F] font-semibold' : 'hover:text-[#D32F2F]'}`}>
-                        <div className="p-1.5 rounded-full group-hover:bg-[#D32F2F]/10 transition-colors">
-                          <svg width="15" height="15" viewBox="0 0 24 24" fill={userHasLiked ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2">
-                            <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" />
-                          </svg>
-                        </div>
-                        {post.likes.length > 0 && <span>{formatNumber(post.likes.length)}</span>}
-                      </button>
-
-                      {/* Impressions */}
-                      <span className="flex items-center gap-1.5 text-[12px] text-text-muted font-sans">
-                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" /><circle cx="12" cy="12" r="3" /></svg>
-                        {formatNumber(post.impressions || 0)}
-                      </span>
-
-                      {/* Bookmark & Share */}
-                      <div className="flex items-center gap-0.5">
-                        <button onClick={() => handleBookmark(post._id)}
-                          className={`p-1.5 rounded-full transition-colors cursor-pointer ${userHasBookmarked ? 'text-accent' : 'hover:text-accent hover:bg-accent/10'}`} title="Bookmark">
-                          <svg width="15" height="15" viewBox="0 0 24 24" fill={userHasBookmarked ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2">
-                            <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
-                          </svg>
-                        </button>
-                        <button onClick={() => handleSharePost(post._id)}
-                          className="p-1.5 rounded-full hover:text-accent hover:bg-accent/10 transition-colors cursor-pointer" title="Share">
-                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8" /><polyline points="16 6 12 2 8 6" /><line x1="12" y1="2" x2="12" y2="15" /></svg>
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* ═══ Expandable Comments Section ═══ */}
-                    {isCommentsOpen && (
-                      <div className="pl-11 border-t border-border-subtle/50 mt-1 pt-3 flex flex-col gap-3">
-                        {isLoadingComments ? (
-                          <div className="flex items-center justify-center py-4"><Spinner size="sm" /></div>
-                        ) : comments.length === 0 ? (
-                          <p className="text-caption text-text-muted font-sans italic">No replies yet. Be the first!</p>
-                        ) : (
-                          <div className="flex flex-col gap-3">
-                            {comments.map((comment) => (
-                              <div key={comment._id} className="flex gap-2.5">
-                                <Avatar name={comment.author.name} imageUrl={comment.author.avatarUrl} size="sm" />
-                                <div className="flex-1">
-                                  <div className="flex items-center gap-1.5">
-                                    <span className="text-caption text-text-primary font-sans font-bold">{comment.author.name}</span>
-                                    {comment.author.readinessIndex?.overall !== undefined && (
-                                      <span className="text-[9px] bg-accent/15 text-accent px-1 py-0.5 rounded-full font-mono font-bold">{comment.author.readinessIndex.overall}</span>
-                                    )}
-                                    <span className="text-[9px] text-text-muted font-mono">· {formatDate(comment.createdAt)}</span>
-                                  </div>
-                                  <p className="text-caption text-text-secondary font-sans mt-0.5 whitespace-pre-wrap">{comment.content}</p>
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                        <div className="flex items-center gap-2 mt-1">
-                          <Avatar name={currentUser?.name || 'User'} imageUrl={currentUser?.avatarUrl} size="sm" />
-                          <input
-                            type="text"
-                            value={commentInputs[post._id] || ''}
-                            onChange={(e) => setCommentInputs((prev) => ({ ...prev, [post._id]: e.target.value }))}
-                            onKeyDown={(e) => e.key === 'Enter' && handleAddComment(post._id)}
-                            placeholder="Post your reply..."
-                            className="flex-1 bg-bg-elevated border border-border-subtle rounded-full px-4 py-1.5 text-caption text-text-primary focus:outline-none focus:border-accent font-sans"
-                          />
-                          <button onClick={() => handleAddComment(post._id)} disabled={!(commentInputs[post._id] || '').trim()}
-                            className="px-4 py-1.5 bg-accent disabled:bg-accent/40 text-text-inverse rounded-full text-caption font-sans font-bold hover:bg-accent/90 transition-colors cursor-pointer">
-                            Reply
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-
-        {/* ═══ Right Sidebar ═══ */}
-        <div className="hidden lg:flex flex-col gap-5">
-          {/* Trending Hashtags */}
-          {trending.length > 0 && !hashtagFilter && (
-            <div className="bg-bg-surface border border-border-subtle rounded-xl p-5 shadow-sm">
-              <h3 className="text-heading text-text-primary font-sans font-bold mb-4">Trending</h3>
-              <div className="flex flex-col gap-3">
-                {trending.map((tag, i) => (
-                  <button key={tag._id} onClick={() => setHashtagFilter(tag._id)}
-                    className="flex items-start gap-3 hover:bg-bg-overlay/50 -mx-2 px-2 py-1.5 rounded-lg transition-colors cursor-pointer text-left w-full">
-                    <span className="text-[10px] text-text-muted font-mono mt-0.5">{i + 1}</span>
-                    <div>
-                      <p className="text-caption text-text-primary font-sans font-bold">#{tag._id}</p>
-                      <p className="text-[10px] text-text-muted font-sans">{tag.count} {tag.count === 1 ? 'post' : 'posts'}</p>
-                    </div>
+            {/* Topic Category Strip */}
+            {!hashtagFilter && (
+              <div className="px-4 py-2.5 flex items-center gap-1.5 overflow-x-auto bg-bg-base/40">
+                {FEED_CATEGORIES.map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setSelectedCategory(cat)}
+                    className={`px-3 py-1 rounded-full text-[11px] font-sans font-medium whitespace-nowrap border transition-colors cursor-pointer ${
+                      selectedCategory === cat
+                        ? 'bg-accent text-text-inverse border-accent font-semibold'
+                        : 'bg-bg-elevated/60 border-border-subtle text-text-secondary hover:text-text-primary'
+                    }`}
+                  >
+                    {cat}
                   </button>
                 ))}
               </div>
+            )}
+          </div>
+
+          {/* Composer */}
+          {!hashtagFilter && activeTab !== 'bookmarks' && (
+            <PostComposer
+              currentUser={currentUser}
+              onPostCreated={(newPost) => setPosts((prev) => [newPost, ...prev])}
+            />
+          )}
+
+          {/* Timeline List */}
+          {loadingPosts ? (
+            <div className="flex items-center justify-center py-16">
+              <Spinner size="lg" />
+            </div>
+          ) : posts.length === 0 ? (
+            <div className="bg-bg-surface border border-border-subtle rounded-xl p-12 text-center flex flex-col items-center gap-2">
+              <p className="text-heading text-text-primary font-sans font-semibold">
+                {activeTab === 'bookmarks'
+                  ? 'No saved posts yet'
+                  : hashtagFilter
+                    ? `No posts found for #${hashtagFilter}`
+                    : appliedSearch
+                      ? `No matches for "${appliedSearch}"`
+                      : activeTab === 'following'
+                        ? 'Your Following feed is quiet'
+                        : 'Nothing here yet'}
+              </p>
+              <p className="text-caption text-text-secondary font-sans max-w-sm">
+                {activeTab === 'bookmarks'
+                  ? 'Bookmark helpful solutions, system design notes, or threads to review them here.'
+                  : activeTab === 'following'
+                    ? 'Follow peers from For You or Who to Follow to see their updates here.'
+                    : 'Share a coding insight, snippet, or poll to kick off the conversation.'}
+              </p>
+            </div>
+          ) : (
+            <div className="ps-card rounded-xl divide-y divide-border-subtle overflow-hidden">
+              {posts.map((post) => (
+                <PostCard
+                  key={post._id}
+                  post={post}
+                  currentUserId={currentUser?._id}
+                  currentUserName={currentUser?.name}
+                  currentUserAvatar={currentUser?.avatarUrl}
+                  isFollowingAuthor={followingIds.has(post.author._id)}
+                  isHighlighted={highlightedPostId === post._id}
+                  onHashtagClick={(tag) => setHashtagFilter(tag)}
+                  onAuthorClick={(uid) => setProfileUserId(uid)}
+                  onFollowToggle={handleToggleFollow}
+                  onQuotePost={(p) => setQuoteTarget(p)}
+                  onPostUpdated={(updated) =>
+                    setPosts((prev) => prev.map((item) => (item._id === updated._id ? updated : item)))
+                  }
+                  onPostDeleted={(deletedId) =>
+                    setPosts((prev) => prev.filter((item) => item._id !== deletedId))
+                  }
+                  onMediaPreview={(url) => setLightboxUrl(url)}
+                />
+              ))}
             </div>
           )}
 
+          {/* Pagination */}
+          {hasMore && !loadingPosts && !hashtagFilter && (
+            <button
+              type="button"
+              onClick={() => fetchFeed(page + 1, true)}
+              disabled={loadingMore}
+              className="w-full py-2.5 rounded-xl bg-bg-surface border border-border-subtle hover:border-accent text-caption font-sans font-semibold text-text-secondary hover:text-accent transition-colors cursor-pointer disabled:opacity-50"
+            >
+              {loadingMore ? 'Loading more posts...' : 'Load more posts'}
+            </button>
+          )}
+        </div>
+
+        {/* ═══ Right Discovery Rail ═══ */}
+        <aside className="hidden lg:flex flex-col gap-4 sticky top-20">
+          {/* Search Box */}
+          <form onSubmit={handleSearchSubmit} className="relative">
+            <input
+              type="text"
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+              placeholder="Search posts, #tags, or peers..."
+              className="w-full bg-bg-surface border border-border-subtle rounded-full pl-10 pr-9 py-2.5 text-caption text-text-primary focus:outline-none focus:border-accent font-sans"
+            />
+            <svg
+              className="absolute left-3.5 top-1/2 -translate-y-1/2 text-text-muted"
+              width="15"
+              height="15"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+            >
+              <circle cx="11" cy="11" r="8" />
+              <line x1="21" y1="21" x2="16.65" y2="16.65" />
+            </svg>
+            {(searchInput || appliedSearch) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchInput('');
+                  setAppliedSearch('');
+                }}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-text-muted hover:text-text-primary text-caption cursor-pointer"
+                aria-label="Clear search"
+              >
+                ✕
+              </button>
+            )}
+          </form>
+
+          {/* Prep Pulse Card */}
+          {currentUser && (
+            <div className="ps-card rounded-xl p-4 flex flex-col gap-3">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-mono uppercase tracking-wider text-text-muted">
+                  Your Prep Pulse
+                </span>
+                <span className="text-[11px] font-mono font-semibold text-accent">
+                  {currentUser.streak || 0}d streak
+                </span>
+              </div>
+              <div className="flex items-center justify-between bg-bg-elevated/60 border border-border-subtle rounded-lg px-3 py-2.5">
+                <div>
+                  <p className="text-[11px] text-text-muted font-sans">Readiness Index</p>
+                  <p className="text-title text-text-primary font-mono font-semibold">
+                    {currentUser.readinessIndex?.overall ?? 0}
+                    <span className="text-caption text-text-muted font-normal">/100</span>
+                  </p>
+                </div>
+                <Link
+                  to="/ai-room"
+                  className="px-3 py-1.5 rounded-full bg-accent-dim border border-accent-border text-accent text-[11px] font-sans font-semibold hover:bg-accent hover:text-text-inverse transition-colors"
+                >
+                  Practice now
+                </Link>
+              </div>
+            </div>
+          )}
+
+          {/* Trending Hashtags */}
+          <div className="ps-card rounded-xl p-4">
+            <h3 className="text-heading text-text-primary font-sans font-semibold mb-3">
+              Trending in Prep
+            </h3>
+            {trending.length === 0 ? (
+              <p className="text-caption text-text-muted font-sans italic">
+                Use #hashtags in posts to start trending topics.
+              </p>
+            ) : (
+              <div className="flex flex-col gap-1">
+                {trending.map((tag, i) => (
+                  <button
+                    key={tag._id}
+                    type="button"
+                    onClick={() => setHashtagFilter(tag._id)}
+                    className="flex items-center justify-between hover:bg-bg-overlay/50 -mx-2 px-2 py-2 rounded-lg transition-colors cursor-pointer text-left"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="text-[11px] text-text-muted font-mono w-4">{i + 1}</span>
+                      <span className="text-caption text-text-primary font-sans font-semibold truncate">
+                        #{tag._id}
+                      </span>
+                    </div>
+                    <span className="text-[11px] text-text-muted font-mono shrink-0">
+                      {tag.count} {tag.count === 1 ? 'post' : 'posts'}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
           {/* Who to Follow */}
-          <div className="bg-bg-surface border border-border-subtle rounded-xl p-5 shadow-sm">
-            <h3 className="text-heading text-text-primary font-sans font-bold mb-1">Who to Follow</h3>
-            <p className="text-[10px] text-text-secondary font-sans mb-4">Top preparers by readiness score</p>
+          <div className="ps-card rounded-xl p-4">
+            <h3 className="text-heading text-text-primary font-sans font-semibold mb-0.5">
+              Peers to Follow
+            </h3>
+            <p className="text-[11px] text-text-muted font-sans mb-3.5">
+              Top active developers by readiness & streak
+            </p>
 
             {suggestions.length === 0 ? (
-              <p className="text-caption text-text-muted font-sans italic">No suggestions available.</p>
+              <p className="text-caption text-text-muted font-sans italic">
+                You are following all suggested peers!
+              </p>
             ) : (
-              <div className="flex flex-col gap-4">
+              <div className="flex flex-col gap-3.5">
                 {suggestions.map((sug) => {
-                  const isFollowing = sug.followers.includes(currentUser?._id || '');
+                  const isFollowing = followingIds.has(sug._id) || sug.followers.includes(currentUser?._id || '');
                   return (
-                    <div key={sug._id} className="flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-2.5 min-w-0">
+                    <div key={sug._id} className="flex items-center justify-between gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => setProfileUserId(sug._id)}
+                        className="flex items-center gap-2.5 min-w-0 text-left cursor-pointer group"
+                      >
                         <Avatar name={sug.name} imageUrl={sug.avatarUrl} size="sm" />
                         <div className="min-w-0">
-                          <h4 className="text-caption text-text-primary font-sans font-bold truncate leading-tight">{sug.name}</h4>
-                          <p className="text-[10px] text-text-muted font-sans">
-                            {formatNumber(sug.followers.length)} followers
-                            {sug.readinessIndex?.overall !== undefined && (
-                              <span className="ml-1">· <span className="text-accent font-mono font-bold">{sug.readinessIndex.overall}</span></span>
-                            )}
+                          <p className="text-caption text-text-primary font-sans font-semibold truncate group-hover:underline">
+                            {sug.name}
+                          </p>
+                          <p className="text-[10px] text-text-muted font-mono truncate">
+                            {toHandle(sug.name)} · Score {sug.readinessIndex?.overall ?? 0} ·{' '}
+                            {formatCompactCount(sug.followers.length)} followers
                           </p>
                         </div>
-                      </div>
-                      <button onClick={() => handleToggleFollow(sug._id)}
-                        className={`px-3 py-1 rounded-full text-[10px] font-sans font-bold border transition-all shrink-0 cursor-pointer ${
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleToggleFollow(sug._id)}
+                        className={`px-3 py-1 rounded-full text-[11px] font-sans font-semibold border transition-colors shrink-0 cursor-pointer ${
                           isFollowing
-                            ? 'border-border-subtle hover:border-[#D32F2F] hover:bg-[#D32F2F]/10 text-text-secondary hover:text-[#D32F2F]'
-                            : 'border-accent bg-accent text-text-inverse hover:bg-accent/90'
-                        }`}>
+                            ? 'border-border-subtle text-text-secondary hover:border-danger hover:text-danger'
+                            : 'border-accent bg-accent text-text-inverse hover:opacity-90'
+                        }`}
+                      >
                         {isFollowing ? 'Following' : 'Follow'}
                       </button>
                     </div>
@@ -750,8 +528,71 @@ export default function SocialFeedPage() {
               </div>
             )}
           </div>
-        </div>
+        </aside>
       </div>
+
+      {/* Quote Post Modal */}
+      {quoteTarget && (
+        <div
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setQuoteTarget(null)}
+        >
+          <div
+            className="bg-bg-surface border border-border-default rounded-2xl max-w-xl w-full p-5 shadow-2xl animate-modal-enter"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between pb-3 mb-3 border-b border-border-subtle">
+              <h3 className="text-heading text-text-primary font-sans font-semibold">Quote Post</h3>
+              <button
+                type="button"
+                onClick={() => setQuoteTarget(null)}
+                className="text-text-muted hover:text-text-primary cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+            <PostComposer
+              currentUser={currentUser}
+              quotedPost={quoteTarget}
+              onClearQuote={() => setQuoteTarget(null)}
+              onPostCreated={(newPost) => {
+                setPosts((prev) => [newPost, ...prev]);
+                setQuoteTarget(null);
+              }}
+              compact
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Peer Profile Modal */}
+      <PeerProfileModal
+        userId={profileUserId}
+        currentUserId={currentUser?._id}
+        onClose={() => setProfileUserId(null)}
+        onFollowToggled={(uid, nextState) => {
+          setFollowingIds((prev) => {
+            const next = new Set(prev);
+            if (nextState) next.add(uid);
+            else next.delete(uid);
+            return next;
+          });
+        }}
+      />
+
+      {/* Image Lightbox */}
+      {lightboxUrl && (
+        <div
+          className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-4 cursor-zoom-out"
+          onClick={() => setLightboxUrl(null)}
+        >
+          <img
+            src={lightboxUrl}
+            alt="Expanded media"
+            className="max-w-full max-h-[90vh] rounded-xl object-contain shadow-2xl"
+          />
+        </div>
+      )}
     </PageWrapper>
   );
 }

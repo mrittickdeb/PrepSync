@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { PageWrapper } from '@/components/layout';
 import { Button } from '@/components/ui';
+import { useToast } from '@/components/ui/Toast';
 import { clsx } from 'clsx';
 import { listSessions, endSession } from '@/services/session.service';
 
@@ -34,14 +35,17 @@ interface SessionData {
 
 export default function SessionHistoryPage() {
   const navigate = useNavigate();
+  const { toast } = useToast();
   const [sessions, setSessions] = useState<SessionData[]>([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<'all' | 'ai' | 'peer'>('all');
   const [domainFilter, setDomainFilter] = useState<string>('all');
   const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
 
   useEffect(() => {
     fetchSessions();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [page, filter, domainFilter]);
 
   const fetchSessions = async () => {
@@ -52,8 +56,11 @@ export default function SessionHistoryPage() {
       if (domainFilter !== 'all') params.domain = domainFilter;
       const data = await listSessions(params);
       setSessions(data.sessions || []);
+      setTotalPages(data.pagination?.totalPages || 1);
     } catch {
       setSessions([]);
+      setTotalPages(1);
+      toast('error', 'Failed to load session history.');
     } finally {
       setLoading(false);
     }
@@ -107,8 +114,8 @@ export default function SessionHistoryPage() {
           <p className="text-caption text-text-muted font-sans">Start a new practice session to build your history.</p>
         </div>
       ) : (
-        <div className="bg-bg-surface border border-border-subtle rounded-xl overflow-hidden">
-          <table className="w-full">
+        <div className="ps-card rounded-xl overflow-x-auto">
+          <table className="w-full min-w-[640px]">
             <thead>
               <tr className="border-b border-border-subtle">
                 <th className="text-left text-caption text-text-muted font-sans font-medium px-4 py-3">Date</th>
@@ -176,9 +183,10 @@ export default function SessionHistoryPage() {
                           e.stopPropagation();
                           try {
                             await endSession(s._id);
+                            toast('success', 'Session ended.');
                             fetchSessions();
                           } catch {
-                            // ignore
+                            toast('error', 'Failed to end session.');
                           }
                         }}>End</Button>
                       </div>
@@ -200,8 +208,10 @@ export default function SessionHistoryPage() {
           <Button size="sm" variant="ghost" disabled={page <= 1} onClick={() => setPage(page - 1)}>
             Previous
           </Button>
-          <span className="text-body text-text-muted font-sans px-3 py-1.5">Page {page}</span>
-          <Button size="sm" variant="ghost" disabled={sessions.length < 20} onClick={() => setPage(page + 1)}>
+          <span className="text-body text-text-muted font-sans px-3 py-1.5">
+            Page {page} of {totalPages}
+          </span>
+          <Button size="sm" variant="ghost" disabled={page >= totalPages} onClick={() => setPage(page + 1)}>
             Next
           </Button>
         </div>

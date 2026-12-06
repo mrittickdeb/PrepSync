@@ -2,8 +2,10 @@ import { useEffect, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { ScoreRing, Button, Badge, Spinner } from '@/components/ui';
 import { PageWrapper } from '@/components/layout';
+import { useToast } from '@/components/ui/Toast';
 import type { Domain, Difficulty } from '@prepsync/shared';
-import { DIFFICULTY_LABELS } from '@prepsync/shared';
+import { DIFFICULTY_LABELS, DOMAIN_LABELS } from '@prepsync/shared';
+import { socialService } from '@/services/social.service';
 import api from '@/services/api';
 
 interface EvaluationReport {
@@ -54,6 +56,8 @@ export default function EvaluationReportPage() {
   const [reportState, setReportState] = useState(state);
   const [isLoading, setIsLoading] = useState(!state?.evaluationReport);
   const [error, setError] = useState<string | null>(null);
+  const [sharing, setSharing] = useState(false);
+  const { toast } = useToast();
 
   useEffect(() => {
     if (!reportState?.evaluationReport && sessionId) {
@@ -106,9 +110,46 @@ export default function EvaluationReportPage() {
 
   const { evaluationReport: report, domain, difficulty } = reportState;
 
+  const handleShareToFeed = async () => {
+    if (sharing) return;
+    try {
+      setSharing(true);
+      const domainLabel = DOMAIN_LABELS[domain] || domain;
+      const diffLabel = DIFFICULTY_LABELS[difficulty] || difficulty;
+      const topics = report.topicsToReview.slice(0, 3).join(', ');
+      const topTip = report.improvementSuggestions[0] || '';
+      const categoryMap: Record<Domain, string> = {
+        dsa: 'DSA',
+        systemDesign: 'System Design',
+        backend: 'Backend',
+        conceptual: 'General',
+        behavioural: 'Career',
+      };
+
+      const content = [
+        `Just finished a ${diffLabel} ${domainLabel} AI mock interview on PrepSync — scored ${report.overallScore}/100!`,
+        topics ? `Reviewing next: ${topics}` : '',
+        topTip ? `Key takeaway: ${topTip}` : '',
+        `#${domainLabel.replace(/\s+/g, '')} #MockInterview #PrepSync`,
+      ]
+        .filter(Boolean)
+        .join('\n\n');
+
+      const post = await socialService.createPost(content, [], undefined, {
+        category: categoryMap[domain] || 'General',
+      });
+      toast('success', 'Shared your evaluation to Social Feed!');
+      navigate(`/community/feed?post=${post._id}`);
+    } catch {
+      toast('error', 'Failed to share report.');
+    } finally {
+      setSharing(false);
+    }
+  };
+
   return (
-    <div className="min-h-screen bg-bg-base">
-      <div className="max-w-4xl mx-auto py-8 px-6">
+    <PageWrapper className="max-w-4xl px-4 md:px-8 py-6">
+      <div>
         {/* Header */}
         <div className="flex items-center justify-between mb-8">
           <div>
@@ -126,7 +167,7 @@ export default function EvaluationReportPage() {
         </div>
 
         {/* Score Ring + Overall */}
-        <div className="bg-bg-surface border border-border-subtle rounded-lg p-8 mb-6 flex items-center gap-8">
+        <div className="ps-card rounded-xl p-6 md:p-8 mb-6 flex flex-col sm:flex-row items-center gap-6 md:gap-8">
           <ScoreRing score={report.overallScore} size={140} />
           <div>
             <p className="text-[40px] leading-none font-mono font-semibold text-text-primary">
@@ -145,7 +186,7 @@ export default function EvaluationReportPage() {
         </div>
 
         {/* Dimension Scores */}
-        <div className="bg-bg-surface border border-border-subtle rounded-lg p-6 mb-6">
+        <div className="ps-card rounded-xl p-6 mb-6">
           <h3 className="text-heading text-text-primary font-sans font-semibold mb-5">
             Score Breakdown
           </h3>
@@ -180,9 +221,9 @@ export default function EvaluationReportPage() {
         </div>
 
         {/* Two Columns: Mistakes + Suggestions */}
-        <div className="grid grid-cols-2 gap-4 mb-6">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
           {/* Mistakes */}
-          <div className="bg-bg-surface border border-border-subtle rounded-lg p-6">
+          <div className="ps-card rounded-xl p-6">
             <h3 className="text-heading text-text-primary font-sans font-semibold mb-3 flex items-center gap-2">
               <span className="text-danger">⚠</span> Mistakes Identified
             </h3>
@@ -201,7 +242,7 @@ export default function EvaluationReportPage() {
           </div>
 
           {/* Improvement Suggestions */}
-          <div className="bg-bg-surface border border-border-subtle rounded-lg p-6">
+          <div className="ps-card rounded-xl p-6">
             <h3 className="text-heading text-text-primary font-sans font-semibold mb-3 flex items-center gap-2">
               <span className="text-accent">💡</span> How to Improve
             </h3>
@@ -218,7 +259,7 @@ export default function EvaluationReportPage() {
 
         {/* Strong Answer Example */}
         {report.strongAnswerExample && (
-          <div className="bg-bg-surface border border-accent/20 rounded-lg p-6 mb-6">
+          <div className="ps-card border-accent/20 rounded-xl p-6 mb-6">
             <h3 className="text-heading text-text-primary font-sans font-semibold mb-3 flex items-center gap-2">
               <span className="text-success">✦</span> What a Strong Answer Looks Like
             </h3>
@@ -229,7 +270,7 @@ export default function EvaluationReportPage() {
         )}
 
         {/* Topics to Review */}
-        <div className="bg-bg-surface border border-border-subtle rounded-lg p-6 mb-8">
+        <div className="ps-card rounded-xl p-6 mb-8">
           <h3 className="text-heading text-text-primary font-sans font-semibold mb-3">
             📚 Practice These Next
           </h3>
@@ -246,15 +287,18 @@ export default function EvaluationReportPage() {
         </div>
 
         {/* Actions */}
-        <div className="flex justify-center gap-4">
+        <div className="flex justify-center gap-4 flex-wrap">
           <Button variant="ghost" onClick={() => navigate('/history')}>
             View All Sessions
+          </Button>
+          <Button variant="secondary" onClick={handleShareToFeed} isLoading={sharing}>
+            Share to Community Feed
           </Button>
           <Button onClick={() => navigate('/ai-room')}>
             Start Another Interview
           </Button>
         </div>
       </div>
-    </div>
+    </PageWrapper>
   );
 }

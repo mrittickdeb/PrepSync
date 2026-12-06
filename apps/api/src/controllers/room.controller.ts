@@ -162,15 +162,28 @@ export async function joinRoom(
 
     await room.save();
 
+    const mappedParticipants = room.participants.map((p) => ({
+      displayName: p.displayName,
+      role: p.role,
+      isGuest: p.isGuest,
+    }));
+
+    try {
+      const { getIO } = require('../socket/socketHandler');
+      getIO().to(`room:${room._id}`).emit('room:partner-joined', {
+        displayName: name,
+        status: room.status,
+        participants: mappedParticipants,
+      });
+    } catch (e) {
+      console.error('Failed to emit room:partner-joined via socket', e);
+    }
+
     res.json({
       roomId: room._id,
       inviteCode: room.inviteCode,
       status: room.status,
-      participants: room.participants.map((p) => ({
-        displayName: p.displayName,
-        role: p.role,
-        isGuest: p.isGuest,
-      })),
+      participants: mappedParticipants,
     });
   } catch (error) {
     next(error);

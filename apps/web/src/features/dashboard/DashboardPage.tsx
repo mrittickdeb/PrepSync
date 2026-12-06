@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { PageWrapper } from '@/components/layout';
 import MetricCard from './MetricCard';
 import WeaknessRadar from './WeaknessRadar';
@@ -8,62 +9,103 @@ import RecentSessionsTable, { type SessionRow } from './RecentSessionsTable';
 import ActivityHeatmap from './ActivityHeatmap';
 import { useAuthStore } from '@/stores/authStore';
 import { getUserActivity } from '@/services/auth.service';
+import { listSessions } from '@/services/session.service';
 import type { Domain } from '@prepsync/shared';
 
-// === Mock data (replaced with real API data later) ===
-const MOCK_READINESS: Record<Domain, number> = {
-  dsa: 72,
-  systemDesign: 45,
-  backend: 68,
-  conceptual: 81,
-  behavioural: 55,
-};
-
-const MOCK_SESSIONS: SessionRow[] = [
-  { id: '1', date: 'Today, 2:30 PM', domain: 'dsa', type: 'ai', duration: '42:15', score: 78 },
-  { id: '2', date: 'Today, 10:00 AM', domain: 'systemDesign', type: 'ai', duration: '38:00', score: 52 },
-  { id: '3', date: 'Yesterday', domain: 'backend', type: 'peer', duration: '45:30', score: 85 },
-  { id: '4', date: 'Mar 14', domain: 'conceptual', type: 'ai', duration: '30:12', score: 90 },
-  { id: '5', date: 'Mar 13', domain: 'behavioural', type: 'peer', duration: '35:45', score: 62 },
-  { id: '6', date: 'Mar 12', domain: 'dsa', type: 'ai', duration: '40:00', score: 70 },
-];
-
 export default function DashboardPage() {
-  const userName = useAuthStore((s) => s.user?.name || 'User');
+  const user = useAuthStore((s) => s.user);
+  const userName = user?.name || 'User';
   const firstName = userName.split(' ')[0];
+
   const [activityData, setActivityData] = useState<Record<string, number>>({});
+  const [recentSessions, setRecentSessions] = useState<SessionRow[]>([]);
+  const [totalSessions, setTotalSessions] = useState(0);
+  const [sessionsThisWeek, setSessionsThisWeek] = useState(0);
 
   useEffect(() => {
-    async function fetchActivity() {
+    async function loadDashboard() {
       try {
-        const data = await getUserActivity();
-        setActivityData(data);
+        const [actData, sessionsRes] = await Promise.all([
+          getUserActivity().catch(() => ({})),
+          listSessions({ limit: 10 }).catch(() => ({ sessions: [], pagination: { total: 0 } })),
+        ]);
+
+        setActivityData(actData);
+        const rawSessions = (sessionsRes.sessions || []) as any[];
+        setTotalSessions(sessionsRes.pagination?.total || rawSessions.length);
+
+        const weekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
+        setSessionsThisWeek(
+          rawSessions.filter((s) => new Date(s.startedAt).getTime() >= weekAgo).length,
+        );
+
+        const mapped: SessionRow[] = rawSessions.slice(0, 6).map((s) => ({
+          id: s._id,
+          date: new Date(s.startedAt).toLocaleDateString(undefined, {
+            month: 'short',
+            day: 'numeric',
+          }),
+          domain: s.domain as Domain,
+          type: (s.type || 'ai') as 'ai' | 'peer',
+          duration: `${s.durationMinutes || 20}:00`,
+          score: s.evaluationReport?.overallScore ?? 0,
+        }));
+        setRecentSessions(mapped);
       } catch (err) {
-        console.error('Failed to fetch activity data', err);
+        console.error('Failed to load dashboard data', err);
       }
     }
-    fetchActivity();
+    loadDashboard();
   }, []);
 
+  const readinessMap: Record<Domain, number> = {
+    dsa: user?.readinessIndex?.dsa ?? 0,
+    systemDesign: user?.readinessIndex?.systemDesign ?? 0,
+    backend: user?.readinessIndex?.backend ?? 0,
+    conceptual: user?.readinessIndex?.conceptual ?? 0,
+    behavioural: user?.readinessIndex?.behavioural ?? 0,
+  };
+
+  const overallReadiness = user?.readinessIndex?.overall ?? 0;
+  const weeklyGoal = user?.weeklyGoal ?? 5;
+  const streak = user?.streak ?? 0;
+
   return (
-    <PageWrapper>
-      {/* Header */}
-      <div className="mb-8">
-        <h1 className="text-display text-text-primary font-sans">
-          Welcome back, {firstName}
-        </h1>
-        <p className="text-body text-text-secondary mt-1">
-          Here's how your interview prep is going.
-        </p>
+    <PageWrapper className="max-w-[1200px] px-4 md:px-8 py-6">
+      {/* Header + Quick Actions */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-7">
+        <div>
+          <h1 className="text-display text-text-primary font-sans font-semibold tracking-tight">
+            Welcome back, {firstName}
+          </h1>
+          <p className="text-body text-text-secondary mt-1">
+            Track your readiness, review weak domains, and jump into live peer practice.
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2.5 flex-wrap">
+          <Link
+            to="/community/feed"
+            className="px-4 py-2 rounded-full bg-bg-surface border border-border-default hover:border-border-strong text-caption font-sans font-semibold text-text-primary transition-colors"
+          >
+            Community Hub
+          </Link>
+          <button
+            type="button"
+            onClick={() => document.dispatchEvent(new CustomEvent('open-new-session'))}
+            className="px-5 py-2 rounded-full bg-accent text-text-inverse text-caption font-sans font-bold hover:brightness-110 transition-all cursor-pointer shadow-[0_0_20px_-4px_rgba(0,212,255,0.45)]"
+          >
+            + Start AI Interview
+          </button>
+        </div>
       </div>
 
       {/* Row 1: 4 Metric Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
         <MetricCard
           title="Overall Readiness"
-          value={72}
+          value={overallReadiness}
           subtitle="out of 100"
-          trend={{ value: 5, label: 'vs last week' }}
           icon={
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <path d="M22 12h-4l-3 9L9 3l-3 9H2" />
@@ -72,9 +114,8 @@ export default function DashboardPage() {
         />
         <MetricCard
           title="Sessions This Week"
-          value="6"
-          subtitle="of 7 goal"
-          trend={{ value: 2, label: 'vs last week' }}
+          value={sessionsThisWeek}
+          subtitle={`of ${weeklyGoal} weekly goal`}
           accentColor="#10B981"
           icon={
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -86,24 +127,20 @@ export default function DashboardPage() {
           }
         />
         <MetricCard
-          title="Peer Percentile"
-          value="Top 15%"
-          subtitle="among all users"
+          title="Total Completed"
+          value={totalSessions}
+          subtitle="all-time interviews"
           accentColor="#7C3AED"
           icon={
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
-              <circle cx="9" cy="7" r="4" />
-              <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
-              <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+              <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
             </svg>
           }
         />
         <MetricCard
-          title="Streak"
-          value="12 days"
-          subtitle="personal best!"
-          trend={{ value: 4, label: 'day increase' }}
+          title="Practice Streak"
+          value={`${streak} ${streak === 1 ? 'day' : 'days'}`}
+          subtitle={streak > 0 ? 'keep the momentum!' : 'complete a session today'}
           accentColor="#F59E0B"
           icon={
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -115,34 +152,34 @@ export default function DashboardPage() {
 
       {/* Row 2: Weakness Radar (2/3) + Weekly Goals Ring (1/3) */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
-        <div className="col-span-1 md:col-span-2 bg-bg-surface border border-border-subtle rounded-lg p-6 flex flex-col items-center xl:items-start text-center xl:text-left">
-          <h3 className="text-heading text-text-primary font-sans font-semibold mb-2 text-center md:text-left w-full">
+        <div className="col-span-1 md:col-span-2 ps-card rounded-xl p-6 flex flex-col items-center xl:items-start text-center xl:text-left">
+          <h3 className="text-heading text-text-primary font-sans font-semibold mb-1 text-center md:text-left w-full">
             Weakness Radar
           </h3>
           <p className="text-caption text-text-muted mb-4 text-center md:text-left w-full">
-            Your readiness across all domains
+            Your readiness across all 5 interview domains
           </p>
-          <div className="flex items-center justify-center w-full overflow-hidden">
-            <WeaknessRadar data={MOCK_READINESS} size={280} />
+          <div className="flex items-center justify-center w-full">
+            <WeaknessRadar data={readinessMap} />
           </div>
         </div>
-        <div className="bg-bg-surface border border-border-subtle rounded-lg p-6 flex items-center justify-center">
-          <WeeklyGoalRing completed={6} goal={7} />
+        <div className="ps-card rounded-xl p-6 flex items-center justify-center">
+          <WeeklyGoalRing completed={sessionsThisWeek} goal={weeklyGoal} />
         </div>
       </div>
 
       {/* Row 3: Domain Readiness Bars */}
-      <div className="bg-bg-surface border border-border-subtle rounded-lg p-6 mb-6">
-        <DomainReadiness data={MOCK_READINESS} />
+      <div className="ps-card rounded-xl p-6 mb-6">
+        <DomainReadiness data={readinessMap} />
       </div>
 
       {/* Row 4: Activity Heatmap */}
-      <div className="bg-bg-surface border border-border-subtle rounded-lg p-6 mb-6 overflow-x-auto">
+      <div className="ps-card rounded-xl p-6 mb-6 overflow-x-auto">
         <ActivityHeatmap data={activityData} />
       </div>
 
       {/* Row 5: Recent Sessions Table */}
-      <RecentSessionsTable sessions={MOCK_SESSIONS} />
+      <RecentSessionsTable sessions={recentSessions} />
     </PageWrapper>
   );
 }

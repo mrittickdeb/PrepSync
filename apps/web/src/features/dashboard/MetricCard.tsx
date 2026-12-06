@@ -23,7 +23,7 @@ export default function MetricCard({
   return (
     <div
       className={clsx(
-        'bg-bg-surface border border-border-subtle rounded-lg p-5 flex flex-col gap-3',
+        'ps-card ps-card-interactive rounded-xl p-5 flex flex-col gap-3',
         className,
       )}
     >

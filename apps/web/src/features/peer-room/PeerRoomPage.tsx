@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { Button } from '@/components/ui';
+import { useToast } from '@/components/ui/Toast';
 import { clsx } from 'clsx';
 import {
   createRoom,
@@ -27,7 +28,13 @@ type RoomView = 'create' | 'lobby' | 'active' | 'ended';
 export default function PeerRoomPage() {
   const { inviteCode: urlCode } = useParams<{ inviteCode?: string }>();
   const navigate = useNavigate();
+  const location = useLocation();
+  const locationState = location.state as { joinedFromInvite?: boolean; guestName?: string } | null;
+  const { toast } = useToast();
   const user = useAuthStore((s) => s.user);
+  const participantDisplayName =
+    user?.name || locationState?.guestName || sessionStorage.getItem('prepsync_guest_name') || 'Guest';
+  const [rating, setRating] = useState(0);
 
   const [view, setView] = useState<RoomView>('create');
   const [roomId, setRoomId] = useState('');
@@ -60,10 +67,19 @@ export default function PeerRoomPage() {
   useEffect(() => {
     if ((view === 'active' || view === 'lobby') && roomId) {
       const socket = connectSocket();
-      socketJoinRoom(roomId, user?.name || 'User');
+      socketJoinRoom(roomId, participantDisplayName);
 
       socket.on('room:message', (msg) => {
         setChatMessages((prev) => [...prev, msg]);
+      });
+
+      socket.on('room:partner-joined', (data) => {
+        if (Array.isArray(data?.participants)) {
+          setParticipants(data.participants);
+        }
+        if (data?.status === 'active') {
+          setView('active');
+        }
       });
 
       socket.on('room:user-joined', (data) => {
@@ -76,7 +92,7 @@ export default function PeerRoomPage() {
         
         // If we are waiting in the lobby and someone joins, refresh the room to move to 'active' view
         if (view === 'lobby' && inviteCode) {
-          handleLookupRoom(inviteCode);
+          handleLookupRoom(inviteCode, true);
         }
       });
 
@@ -96,12 +112,14 @@ export default function PeerRoomPage() {
       return () => {
         socketLeaveRoom(roomId);
         socket.off('room:message');
+        socket.off('room:partner-joined');
         socket.off('room:user-joined');
         socket.off('room:user-left');
         socket.off('room:ended');
       };
     }
-  }, [view, roomId, user?.name, inviteCode]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, roomId, participantDisplayName, inviteCode]);
 
   // Auto-scroll chat
   useEffect(() => {
@@ -127,7 +145,7 @@ export default function PeerRoomPage() {
     }
   };
 
-  const handleLookupRoom = async (code: string) => {
+  const handleLookupRoom = async (code: string, skipJoin = false) => {
     if (!code.trim()) return;
     setLoading(true);
     setError('');
@@ -140,8 +158,16 @@ export default function PeerRoomPage() {
       setInitialLanguage(room.codeLanguage || 'javascript');
       setInitialWhiteboardState(room.whiteboardState || '');
 
-      // Auto-join if not already in room
-      const joinResult = await joinRoom(room.roomId);
+      if (skipJoin || locationState?.joinedFromInvite || room.status === 'active') {
+        setView(room.status === 'active' ? 'active' : 'lobby');
+        return;
+      }
+
+      // Auto-join if room is waiting and user hasn't joined yet
+      const joinResult = await joinRoom(
+        room.roomId,
+        user ? undefined : participantDisplayName,
+      );
       setParticipants(joinResult.participants);
       setView(joinResult.status === 'active' ? 'active' : 'lobby');
     } catch (err: unknown) {
@@ -158,6 +184,7 @@ export default function PeerRoomPage() {
       await endRoom(roomId);
       setView('ended');
     } catch {
+      toast('warning', 'Session ended locally (could not sync with server).');
       setEnding(false);
       setView('ended');
     }
@@ -167,10 +194,11 @@ export default function PeerRoomPage() {
     try {
       const result = await switchRole(roomId);
       setParticipants(result.participants);
+      toast('success', 'Roles switched!');
     } catch {
-      // ignore
+      toast('error', 'Failed to switch roles.');
     }
-  }, [roomId]);
+  }, [roomId, toast]);
 
   const handleCopyCode = () => {
     navigator.clipboard.writeText(inviteCode);
@@ -193,7 +221,7 @@ export default function PeerRoomPage() {
 
   const handleRunCode = async (code: string, language: string) => {
     setIsRunning(true);
-    setCodeOutput('> Sending to Judge0 servers...');
+    setCodeOutput('> Executing code...');
     
     try {
       const result = await submitCode(code, language);
@@ -237,7 +265,7 @@ export default function PeerRoomPage() {
             </p>
           </div>
 
-          <div className="bg-bg-surface border border-border-subtle rounded-xl p-6 mb-4">
+          <div className="ps-card rounded-xl p-6 mb-4">
             <h3 className="text-heading text-text-primary font-sans font-medium mb-4">
               Create a New Room
             </h3>
@@ -255,7 +283,7 @@ export default function PeerRoomPage() {
             <div className="flex-1 h-px bg-border-subtle" />
           </div>
 
-          <div className="bg-bg-surface border border-border-subtle rounded-xl p-6">
+          <div className="ps-card rounded-xl p-6">
             <h3 className="text-heading text-text-primary font-sans font-medium mb-4">
               Join with Code
             </h3>
@@ -308,7 +336,7 @@ export default function PeerRoomPage() {
           </div>
 
           {/* Invite Code Display */}
-          <div className="bg-bg-surface border border-border-subtle rounded-xl p-6 mb-6">
+          <div className="ps-card rounded-xl p-6 mb-6">
             <p className="text-caption text-text-muted font-sans uppercase tracking-[0.08em] mb-2">
               Room Code
             </p>
@@ -368,7 +396,7 @@ export default function PeerRoomPage() {
   // ===== ACTIVE VIEW (in session) =====
   if (view === 'active') {
     return (
-      <div className="h-[calc(100vh-64px)] bg-bg-base flex flex-col">
+      <div className={clsx(user ? 'h-[calc(100vh-64px)]' : 'h-screen', 'bg-bg-base flex flex-col')}>
         {/* Top Bar */}
         <div className="h-12 bg-bg-surface border-b border-border-subtle flex items-center justify-between px-4 shrink-0">
           <div className="flex items-center gap-3">
@@ -408,7 +436,7 @@ export default function PeerRoomPage() {
           <div className="w-full md:w-[320px] bg-bg-surface border-b md:border-b-0 md:border-r border-border-subtle flex flex-col shrink-0 h-[380px] md:h-auto">
             {/* WebRTC Video */}
             <div className="p-3 border-b border-border-subtle">
-              <VideoCall roomId={roomId} displayName={user?.name || 'User'} />
+              <VideoCall roomId={roomId} displayName={participantDisplayName} />
             </div>
 
             {/* Room Chat — Socket.io powered */}
@@ -516,7 +544,7 @@ export default function PeerRoomPage() {
 
         {/* Partner card */}
         {participants.length > 1 && (
-          <div className="bg-bg-surface border border-border-subtle rounded-lg p-4 mb-6">
+          <div className="ps-card rounded-xl p-4 mb-6">
             <p className="text-caption text-text-muted font-sans mb-2">Your Partner</p>
             <div className="flex items-center gap-3 justify-center">
               <div className="w-10 h-10 rounded-full bg-accent/10 flex items-center justify-center">
@@ -528,25 +556,45 @@ export default function PeerRoomPage() {
                 {participants[1].displayName}
               </span>
             </div>
-            <Button size="sm" variant="secondary" className="mt-3">
+            <Button
+              size="sm"
+              variant="secondary"
+              className="mt-3"
+              onClick={() => navigate('/dms')}
+            >
               Message {participants[1].displayName}
             </Button>
           </div>
         )}
 
         {/* Post-session rating */}
-        <div className="bg-bg-surface border border-border-subtle rounded-lg p-4 mb-6">
+        <div className="ps-card rounded-xl p-4 mb-6">
           <p className="text-body text-text-primary font-sans mb-3">Rate this session</p>
           <div className="flex gap-2 justify-center">
             {[1, 2, 3, 4, 5].map((star) => (
               <button
                 key={star}
-                className="w-10 h-10 rounded-lg border border-border-subtle hover:border-accent hover:bg-accent/10 transition-all flex items-center justify-center text-lg"
+                onClick={() => {
+                  setRating(star);
+                  toast('success', `Rated peer session ${star}/5 stars.`);
+                }}
+                className={clsx(
+                  'w-10 h-10 rounded-lg border transition-all flex items-center justify-center text-lg cursor-pointer',
+                  star <= rating
+                    ? 'border-accent bg-accent/20 scale-105'
+                    : 'border-border-subtle hover:border-accent hover:bg-accent/10 opacity-60 hover:opacity-100',
+                )}
+                aria-label={`Rate ${star} star${star > 1 ? 's' : ''}`}
               >
                 ⭐
               </button>
             ))}
           </div>
+          {rating > 0 && (
+            <p className="text-caption text-accent font-sans mt-2">
+              Thanks for rating ({rating}/5)!
+            </p>
+          )}
         </div>
 
         <div className="flex gap-3 justify-center">

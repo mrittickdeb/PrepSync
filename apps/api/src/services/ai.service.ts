@@ -8,7 +8,47 @@ const groq = new Groq({
   apiKey: process.env.GROQ_API_KEY || '',
 });
 
-const MODEL = 'llama-3.3-70b-versatile';
+const MODEL_CANDIDATES = [
+  process.env.GROQ_MODEL,
+  'openai/gpt-oss-120b',
+  'openai/gpt-oss-20b',
+  'qwen/qwen3.8-27b',
+  'llama-3.3-70b-versatile',
+  'llama-3.1-8b-instant',
+].filter((m): m is string => Boolean(m));
+
+const FALLBACK_QUESTIONS: Record<Domain, string> = {
+  dsa: 'Given an array of integers and a target sum, return the indices of two numbers that add up to the target. Walk through your approach, time complexity, and edge cases.',
+  systemDesign: 'Design a scalable URL shortener service like bit.ly. Cover API design, database schema, collision handling, caching, and read/write scaling.',
+  backend: 'Explain how you would design an idempotent payment webhook endpoint with retry safety, authentication, and rate limiting.',
+  conceptual: 'Explain the difference between processes and threads, and how context switching affects CPU cache and memory performance.',
+  behavioural: 'Tell me about a time you disagreed with a technical decision on a project. What was the context, how did you handle it, and what was the outcome?',
+};
+
+async function callGroqWithFallback(
+  messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
+  temperature: number,
+  maxTokens: number,
+): Promise<string | null> {
+  if (!process.env.GROQ_API_KEY) return null;
+
+  for (const model of MODEL_CANDIDATES) {
+    try {
+      const response = await groq.chat.completions.create({
+        model,
+        messages,
+        temperature,
+        max_tokens: maxTokens,
+      });
+      const content = response.choices[0]?.message?.content?.trim();
+      if (content) return content;
+    } catch (err: any) {
+      const msg = err?.message || String(err);
+      console.warn(`[AI] Model "${model}" unavailable (${msg.slice(0, 120)}), trying next fallback.`);
+    }
+  }
+  return null;
+}
 
 // ===== System prompts =====
 
@@ -106,17 +146,16 @@ export async function generateQuestion(
   domain: Domain,
   difficulty: Difficulty,
 ): Promise<string> {
-  const response = await groq.chat.completions.create({
-    model: MODEL,
-    messages: [
+  const content = await callGroqWithFallback(
+    [
       { role: 'system', content: interviewerSystemPrompt(domain, difficulty) },
       { role: 'user', content: 'Begin the interview. Ask your question.' },
     ],
-    temperature: 0.7,
-    max_tokens: 500,
-  });
+    0.7,
+    500,
+  );
 
-  return response.choices[0]?.message?.content?.trim() || 'Tell me about a challenging technical problem you solved recently.';
+  return content || FALLBACK_QUESTIONS[domain] || 'Tell me about a challenging technical problem you solved recently.';
 }
 
 export async function generateFollowUp(
@@ -125,20 +164,19 @@ export async function generateFollowUp(
 ): Promise<string> {
   const formatted = formatTranscript(transcript);
 
-  const response = await groq.chat.completions.create({
-    model: MODEL,
-    messages: [
+  const content = await callGroqWithFallback(
+    [
       { role: 'system', content: followUpSystemPrompt(domain) },
       {
         role: 'user',
         content: `Here is the interview so far:\n\n${formatted}\n\nAsk your follow-up question.`,
       },
     ],
-    temperature: 0.6,
-    max_tokens: 300,
-  });
+    0.6,
+    300,
+  );
 
-  return response.choices[0]?.message?.content?.trim() || 'Can you elaborate on your approach?';
+  return content || 'Can you walk me through the time complexity and edge cases of your approach?';
 }
 
 export async function generateEvaluation(
@@ -177,20 +215,18 @@ export async function generateEvaluation(
 
   const formatted = formatTranscript(transcript);
 
-  const response = await groq.chat.completions.create({
-    model: MODEL,
-    messages: [
-      { role: 'system', content: EVALUATION_SYSTEM_PROMPT },
-      {
-        role: 'user',
-        content: `Domain: ${DOMAIN_LABELS[domain]}\nDifficulty: ${DIFFICULTY_LABELS[difficulty]}\n\nTranscript:\n${formatted}`,
-      },
-    ],
-    temperature: 0.3,
-    max_tokens: 1500,
-  });
-
-  const raw = response.choices[0]?.message?.content?.trim() || '{}';
+  const raw =
+    (await callGroqWithFallback(
+      [
+        { role: 'system', content: EVALUATION_SYSTEM_PROMPT },
+        {
+          role: 'user',
+          content: `Domain: ${DOMAIN_LABELS[domain]}\nDifficulty: ${DIFFICULTY_LABELS[difficulty]}\n\nTranscript:\n${formatted}`,
+        },
+      ],
+      0.3,
+      1500,
+    )) || '{}';
 
   try {
     // Strip markdown code fences if present
@@ -242,17 +278,15 @@ export async function generateSummary(
 }> {
   const formatted = formatTranscript(transcript);
 
-  const response = await groq.chat.completions.create({
-    model: MODEL,
-    messages: [
-      { role: 'system', content: SUMMARISER_SYSTEM_PROMPT },
-      { role: 'user', content: formatted },
-    ],
-    temperature: 0.3,
-    max_tokens: 800,
-  });
-
-  const raw = response.choices[0]?.message?.content?.trim() || '{}';
+  const raw =
+    (await callGroqWithFallback(
+      [
+        { role: 'system', content: SUMMARISER_SYSTEM_PROMPT },
+        { role: 'user', content: formatted },
+      ],
+      0.3,
+      800,
+    )) || '{}';
 
   try {
     const cleaned = raw.replace(/^```(?:json)?\n?/gm, '').replace(/\n?```$/gm, '');

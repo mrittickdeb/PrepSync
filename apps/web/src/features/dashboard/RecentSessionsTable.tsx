@@ -29,7 +29,7 @@ export default function RecentSessionsTable({ sessions, className }: RecentSessi
         <h3 className="text-heading text-text-primary font-sans font-semibold mb-4">
           Recent Sessions
         </h3>
-        <div className="bg-bg-surface border border-border-subtle rounded-lg p-8 text-center">
+        <div className="ps-card rounded-xl p-8 text-center">
           <p className="text-body text-text-muted">No sessions yet. Start your first interview!</p>
         </div>
       </div>
@@ -41,7 +41,7 @@ export default function RecentSessionsTable({ sessions, className }: RecentSessi
       <h3 className="text-heading text-text-primary font-sans font-semibold mb-4">
         Recent Sessions
       </h3>
-      <div className="bg-bg-surface border border-border-subtle rounded-lg overflow-hidden">
+      <div className="ps-card rounded-xl overflow-hidden">
         <table className="w-full">
           <thead>
             <tr className="border-b border-border-subtle">

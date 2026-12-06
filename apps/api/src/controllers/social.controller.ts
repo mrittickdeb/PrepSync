@@ -1,162 +1,380 @@
 import { Request, Response } from 'express';
-import { User, Post, Comment } from '../models';
 import mongoose from 'mongoose';
+import { User, Post, Comment, Video, Community } from '../models';
+import { notifyUser } from '../lib/notify';
 
-// ─── Create Post (supports text, media, poll) ───
+const AUTHOR_PUBLIC_FIELDS = 'name avatarUrl bio githubUrl linkedinUrl readinessIndex goal targetDomains streak followers following';
+const COMMENT_AUTHOR_FIELDS = 'name avatarUrl readinessIndex streak';
+
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function populatePostQuery(query: mongoose.Query<any, any>) {
+  return query
+    .populate('author', AUTHOR_PUBLIC_FIELDS)
+    .populate({
+      path: 'quotedPost',
+      populate: { path: 'author', select: AUTHOR_PUBLIC_FIELDS },
+    });
+}
+
+async function toggleUserArrayField(
+  postId: string,
+  userId: string,
+  field: 'likes' | 'bookmarks' | 'reposts',
+): Promise<{ post: any; added: boolean } | null> {
+  const userIdObj = new mongoose.Types.ObjectId(userId);
+
+  let post = await Post.findOneAndUpdate(
+    { _id: postId, [field]: userIdObj },
+    { $pull: { [field]: userIdObj } },
+    { new: true },
+  );
+
+  if (post) {
+    return { post, added: false };
+  }
+
+  post = await Post.findByIdAndUpdate(
+    postId,
+    { $addToSet: { [field]: userIdObj } },
+    { new: true },
+  );
+
+  return post ? { post, added: true } : null;
+}
+
+function computeEngagementScore(post: any): number {
+  const ageHours = Math.max(0, (Date.now() - new Date(post.createdAt).getTime()) / (1000 * 60 * 60));
+  const engagement =
+    (post.likes?.length || 0) * 2 +
+    (post.reposts?.length || 0) * 3 +
+    (post.commentsCount || 0) * 2 +
+    (post.codeSnippet?.code ? 1.5 : 0) +
+    1;
+  return engagement / Math.pow(ageHours + 2, 1.15);
+}
+
+// ─── Create Post (supports text, media, poll, code snippet, quote repost) ───
 export const createPost = async (req: Request, res: Response) => {
   try {
     const authorId = (req.user as any)?._id;
-    const { content, attachments = [], postType = 'text', poll } = req.body;
+    const {
+      content,
+      attachments = [],
+      postType = 'text',
+      poll,
+      codeSnippet,
+      category = 'General',
+      quotedPostId,
+    } = req.body;
 
-    if (!content) {
+    if (!content || !String(content).trim()) {
       return res.status(400).json({ message: 'Post content is required' });
     }
 
-    const postData: any = {
+    const postData: Record<string, any> = {
       author: authorId,
-      content,
-      attachments,
+      content: String(content).trim(),
+      attachments: Array.isArray(attachments) ? attachments.slice(0, 4) : [],
+      category: category || 'General',
       postType,
     };
 
-    // Determine postType from content
-    if (poll && poll.options && poll.options.length >= 2) {
+    if (quotedPostId && mongoose.Types.ObjectId.isValid(quotedPostId)) {
+      const targetPost = await Post.findById(quotedPostId);
+      if (!targetPost) {
+        return res.status(404).json({ message: 'Quoted post not found' });
+      }
+      postData.quotedPost = targetPost._id;
+      await Post.findByIdAndUpdate(targetPost._id, { $addToSet: { reposts: new mongoose.Types.ObjectId(authorId) } });
+    }
+
+    if (poll && Array.isArray(poll.options) && poll.options.length >= 2) {
       postData.postType = 'poll';
       postData.poll = {
-        options: poll.options.map((opt: string) => ({ text: opt, votes: [] })),
-        expiresAt: poll.expiresAt || new Date(Date.now() + 24 * 60 * 60 * 1000), // Default 24h
+        options: poll.options.slice(0, 4).map((opt: string) => ({ text: String(opt).trim(), votes: [] })),
+        expiresAt: poll.expiresAt || new Date(Date.now() + 24 * 60 * 60 * 1000),
       };
-    } else if (attachments.length > 0) {
+    } else if (codeSnippet && codeSnippet.code && String(codeSnippet.code).trim()) {
+      postData.postType = 'code';
+      postData.codeSnippet = {
+        language: String(codeSnippet.language || 'typescript').slice(0, 30),
+        code: String(codeSnippet.code).slice(0, 4000),
+        title: codeSnippet.title ? String(codeSnippet.title).trim().slice(0, 120) : undefined,
+      };
+    } else if (postData.attachments.length > 0) {
       postData.postType = 'media';
     }
 
     const post = new Post(postData);
     await post.save();
-    const populatedPost = await Post.findById(post._id).populate('author', 'name avatarUrl readinessIndex followers following');
+    const populatedPost = await populatePostQuery(Post.findById(post._id));
 
     return res.status(201).json(populatedPost);
-  } catch (error: any) {
+  } catch (error) {
     console.error('Error creating post:', error);
     return res.status(500).json({ message: 'Internal server error' });
   }
 };
 
-// ─── Get Feed (For You / Following) ───
+// ─── Get Feed (For You / Following / Bookmarks / Top, with search & category filters) ───
 export const getFeed = async (req: Request, res: Response) => {
   try {
     const userId = (req.user as any)?._id;
-    const { tab = 'foryou' } = req.query;
-    const currentUser = await User.findById(userId);
+    const {
+      tab = 'foryou',
+      category,
+      q,
+      page = '1',
+      limit = '20',
+      paginated,
+    } = req.query as Record<string, string | undefined>;
 
+    const currentUser = await User.findById(userId);
     if (!currentUser) {
       return res.status(404).json({ message: 'User not found' });
     }
 
-    let posts;
+    const pageNum = Math.max(1, parseInt(page || '1', 10) || 1);
+    const limitNum = Math.min(50, Math.max(1, parseInt(limit || '20', 10) || 20));
+    const skip = (pageNum - 1) * limitNum;
+
+    const filter: Record<string, any> = { community: { $exists: false } };
 
     if (tab === 'following') {
-      // Following tab: only posts from followed users + self, no community posts
-      const authorIds = [...currentUser.following, currentUser._id];
-      posts = await Post.find({ author: { $in: authorIds }, community: { $exists: false } })
-        .sort({ createdAt: -1 })
-        .populate('author', 'name avatarUrl readinessIndex followers following')
-        .limit(50);
-    } else {
-      // For You tab: all public posts (no community posts), sorted by engagement
-      posts = await Post.find({ community: { $exists: false } })
-        .sort({ createdAt: -1 })
-        .populate('author', 'name avatarUrl readinessIndex followers following')
-        .limit(50);
+      filter.author = { $in: [...currentUser.following, currentUser._id] };
+    } else if (tab === 'bookmarks') {
+      filter.bookmarks = currentUser._id;
     }
 
-    // Increment impressions for returned posts
-    const postIds = posts.map((p) => p._id);
-    await Post.updateMany({ _id: { $in: postIds } }, { $inc: { impressions: 1 } });
+    if (category && category !== 'All') {
+      filter.category = category;
+    }
 
+    if (q && q.trim()) {
+      const safe = escapeRegex(q.trim());
+      const regex = new RegExp(safe, 'i');
+      const matchingUsers = await User.find({ name: regex }).select('_id').limit(25);
+      const matchingAuthorIds = matchingUsers.map((u) => u._id);
+
+      const searchConditions: any[] = [
+        { content: regex },
+        { hashtags: regex },
+        { 'codeSnippet.title': regex },
+      ];
+      if (matchingAuthorIds.length > 0) {
+        searchConditions.push({ author: { $in: matchingAuthorIds } });
+      }
+      if (filter.author) {
+        filter.$and = [{ author: filter.author }, { $or: searchConditions }];
+        delete filter.author;
+      } else {
+        filter.$or = searchConditions;
+      }
+    }
+
+    let posts: any[] = [];
+    let hasMore = false;
+
+    if (tab === 'foryou' && !q?.trim()) {
+      // Rank recent window by engagement + recency
+      const windowLimit = Math.max(120, skip + limitNum + 1);
+      const candidates = await populatePostQuery(
+        Post.find(filter).sort({ createdAt: -1 }).limit(windowLimit),
+      );
+      const ranked = candidates.sort((a: any, b: any) => computeEngagementScore(b) - computeEngagementScore(a));
+      hasMore = ranked.length > skip + limitNum;
+      posts = ranked.slice(skip, skip + limitNum);
+    } else if (tab === 'top') {
+      const candidates = await populatePostQuery(
+        Post.find(filter).sort({ createdAt: -1 }).limit(150),
+      );
+      const ranked = candidates.sort((a: any, b: any) => {
+        const scoreA = (a.likes?.length || 0) * 2 + (a.reposts?.length || 0) * 3 + (a.commentsCount || 0) * 2;
+        const scoreB = (b.likes?.length || 0) * 2 + (b.reposts?.length || 0) * 3 + (b.commentsCount || 0) * 2;
+        return scoreB - scoreA || new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+      });
+      hasMore = ranked.length > skip + limitNum;
+      posts = ranked.slice(skip, skip + limitNum);
+    } else {
+      const results = await populatePostQuery(
+        Post.find(filter)
+          .sort({ createdAt: -1 })
+          .skip(skip)
+          .limit(limitNum + 1),
+      );
+      hasMore = results.length > limitNum;
+      posts = results.slice(0, limitNum);
+    }
+
+    const postIds = posts.map((p) => p._id);
+    if (postIds.length > 0) {
+      await Post.updateMany({ _id: { $in: postIds } }, { $inc: { impressions: 1 } });
+    }
+
+    if (paginated === 'true') {
+      return res.status(200).json({ posts, hasMore, page: pageNum });
+    }
     return res.status(200).json(posts);
-  } catch (error: any) {
+  } catch (error) {
     console.error('Error fetching feed:', error);
     return res.status(500).json({ message: 'Internal server error' });
   }
 };
 
-// ─── Toggle Like ───
-export const toggleLikePost = async (req: Request, res: Response) => {
+// ─── Get Single Post (for deep links ?post=id) ───
+export const getPostById = async (req: Request, res: Response) => {
   try {
-    const userId = (req.user as any)?._id;
     const { postId } = req.params;
-
-    const userIdObj = new mongoose.Types.ObjectId(userId);
-
-    // Try to remove the user from likes first
-    let post = await Post.findOneAndUpdate(
-      { _id: postId, likes: userIdObj },
-      { $pull: { likes: userIdObj } },
-      { new: true }
-    );
-
-    let isLiked = false;
-    if (!post) {
-      // If user wasn't in likes, add them
-      post = await Post.findByIdAndUpdate(
-        postId,
-        { $addToSet: { likes: userIdObj } },
-        { new: true }
-      );
-      isLiked = true;
+    if (!mongoose.Types.ObjectId.isValid(postId)) {
+      return res.status(400).json({ message: 'Invalid post ID' });
     }
 
+    const post = await populatePostQuery(Post.findById(postId));
     if (!post) {
       return res.status(404).json({ message: 'Post not found' });
     }
 
+    await Post.findByIdAndUpdate(postId, { $inc: { impressions: 1 } });
+    return res.status(200).json(post);
+  } catch (error) {
+    console.error('Error fetching post:', error);
+    return res.status(500).json({ message: 'Internal server error' });
+  }
+};
+
+// ─── Edit Post ───
+export const updatePost = async (req: Request, res: Response) => {
+  try {
+    const userId = (req.user as any)?._id;
+    const { postId } = req.params;
+    const { content, category } = req.body;
+
+    const post = await Post.findById(postId);
+    if (!post) return res.status(404).json({ message: 'Post not found' });
+    if (post.author.toString() !== userId.toString()) {
+      return res.status(403).json({ message: 'You can only edit your own posts' });
+    }
+
+    if (content !== undefined) {
+      if (!String(content).trim()) {
+        return res.status(400).json({ message: 'Post content cannot be empty' });
+      }
+      post.content = String(content).trim();
+      post.isEdited = true;
+    }
+    if (category !== undefined) {
+      post.category = String(category);
+    }
+
+    await post.save();
+    const populated = await populatePostQuery(Post.findById(post._id));
+    return res.status(200).json(populated);
+  } catch (error) {
+    console.error('Error updating post:', error);
+    return res.status(500).json({ message: 'Internal server error' });
+  }
+};
+
+// ─── Pin / Unpin Post ───
+export const togglePinPost = async (req: Request, res: Response) => {
+  try {
+    const userId = (req.user as any)?._id;
+    const { postId } = req.params;
+
+    const post = await Post.findById(postId);
+    if (!post) return res.status(404).json({ message: 'Post not found' });
+
+    let canPin = post.author.toString() === userId.toString();
+    if (!canPin && post.community) {
+      const comm = await Community.findById(post.community).select('creator');
+      if (comm && comm.creator.toString() === userId.toString()) {
+        canPin = true;
+      }
+    }
+    if (!canPin) {
+      return res.status(403).json({ message: 'You can only pin your own posts' });
+    }
+
+    const nextPinned = !post.isPinned;
+    if (nextPinned) {
+      if (post.community) {
+        await Post.updateMany({ community: post.community, _id: { $ne: post._id } }, { isPinned: false });
+      } else {
+        await Post.updateMany({ author: userId, community: { $exists: false }, _id: { $ne: post._id } }, { isPinned: false });
+      }
+    }
+    post.isPinned = nextPinned;
+    await post.save();
+
+    return res.status(200).json({ isPinned: post.isPinned });
+  } catch (error) {
+    console.error('Error pinning post:', error);
+    return res.status(500).json({ message: 'Internal server error' });
+  }
+};
+
+// ─── Toggle Like / Bookmark / Repost ───
+export const toggleLikePost = async (req: Request, res: Response) => {
+  try {
+    const userId = (req.user as any)?._id;
+    const result = await toggleUserArrayField(req.params.postId, userId, 'likes');
+    if (!result) return res.status(404).json({ message: 'Post not found' });
+
+    if (result.added) {
+      const actorName = (req.user as any)?.name || 'Someone';
+      await notifyUser({
+        userId: result.post.author.toString(),
+        actorId: userId.toString(),
+        type: 'info',
+        title: `${actorName} liked your post`,
+        body: result.post.content.slice(0, 100),
+        link: `/community/feed?post=${result.post._id}`,
+      });
+    }
+
     return res.status(200).json({
-      likes: post.likes,
-      likesCount: post.likes.length,
-      isLiked,
+      likes: result.post.likes,
+      likesCount: result.post.likes.length,
+      isLiked: result.added,
     });
-  } catch (error: any) {
+  } catch (error) {
     console.error('Error toggling post like:', error);
     return res.status(500).json({ message: 'Internal server error' });
   }
 };
 
-// ─── Toggle Bookmark ───
 export const toggleBookmark = async (req: Request, res: Response) => {
   try {
     const userId = (req.user as any)?._id;
-    const { postId } = req.params;
-
-    const userIdObj = new mongoose.Types.ObjectId(userId);
-
-    // Try to remove from bookmarks first
-    let post = await Post.findOneAndUpdate(
-      { _id: postId, bookmarks: userIdObj },
-      { $pull: { bookmarks: userIdObj } },
-      { new: true }
-    );
-
-    let isBookmarked = false;
-    if (!post) {
-      // If user wasn't bookmarked, add them
-      post = await Post.findByIdAndUpdate(
-        postId,
-        { $addToSet: { bookmarks: userIdObj } },
-        { new: true }
-      );
-      isBookmarked = true;
-    }
-
-    if (!post) {
-      return res.status(404).json({ message: 'Post not found' });
-    }
+    const result = await toggleUserArrayField(req.params.postId, userId, 'bookmarks');
+    if (!result) return res.status(404).json({ message: 'Post not found' });
 
     return res.status(200).json({
-      bookmarks: post.bookmarks,
-      isBookmarked,
+      bookmarks: result.post.bookmarks,
+      isBookmarked: result.added,
     });
-  } catch (error: any) {
+  } catch (error) {
     console.error('Error toggling bookmark:', error);
+    return res.status(500).json({ message: 'Internal server error' });
+  }
+};
+
+export const toggleRepost = async (req: Request, res: Response) => {
+  try {
+    const userId = (req.user as any)?._id;
+    const result = await toggleUserArrayField(req.params.postId, userId, 'reposts');
+    if (!result) return res.status(404).json({ message: 'Post not found' });
+
+    return res.status(200).json({
+      reposts: result.post.reposts,
+      repostsCount: result.post.reposts.length,
+      isReposted: result.added,
+    });
+  } catch (error) {
+    console.error('Error toggling repost:', error);
     return res.status(500).json({ message: 'Internal server error' });
   }
 };
@@ -165,55 +383,12 @@ export const toggleBookmark = async (req: Request, res: Response) => {
 export const getBookmarkedPosts = async (req: Request, res: Response) => {
   try {
     const userId = (req.user as any)?._id;
-
-    const posts = await Post.find({ bookmarks: userId })
-      .sort({ createdAt: -1 })
-      .populate('author', 'name avatarUrl readinessIndex followers following');
-
-    return res.status(200).json(posts);
-  } catch (error: any) {
-    console.error('Error fetching bookmarks:', error);
-    return res.status(500).json({ message: 'Internal server error' });
-  }
-};
-
-// ─── Toggle Repost ───
-export const toggleRepost = async (req: Request, res: Response) => {
-  try {
-    const userId = (req.user as any)?._id;
-    const { postId } = req.params;
-
-    const userIdObj = new mongoose.Types.ObjectId(userId);
-
-    // Try to remove from reposts first
-    let post = await Post.findOneAndUpdate(
-      { _id: postId, reposts: userIdObj },
-      { $pull: { reposts: userIdObj } },
-      { new: true }
+    const posts = await populatePostQuery(
+      Post.find({ bookmarks: userId }).sort({ createdAt: -1 }),
     );
-
-    let isReposted = false;
-    if (!post) {
-      // If user wasn't in reposts, add them
-      post = await Post.findByIdAndUpdate(
-        postId,
-        { $addToSet: { reposts: userIdObj } },
-        { new: true }
-      );
-      isReposted = true;
-    }
-
-    if (!post) {
-      return res.status(404).json({ message: 'Post not found' });
-    }
-
-    return res.status(200).json({
-      reposts: post.reposts,
-      repostsCount: post.reposts.length,
-      isReposted,
-    });
-  } catch (error: any) {
-    console.error('Error toggling repost:', error);
+    return res.status(200).json(posts);
+  } catch (error) {
+    console.error('Error fetching bookmarks:', error);
     return res.status(500).json({ message: 'Internal server error' });
   }
 };
@@ -225,20 +400,18 @@ export const deletePost = async (req: Request, res: Response) => {
     const { postId } = req.params;
 
     const post = await Post.findById(postId);
-    if (!post) {
-      return res.status(404).json({ message: 'Post not found' });
-    }
-
+    if (!post) return res.status(404).json({ message: 'Post not found' });
     if (post.author.toString() !== userId.toString()) {
       return res.status(403).json({ message: 'You can only delete your own posts' });
     }
 
-    // Delete post and associated comments
     await Comment.deleteMany({ post: postId });
     await Post.findByIdAndDelete(postId);
-
+    if (post.community) {
+      await Community.findByIdAndUpdate(post.community, { $inc: { postsCount: -1 } });
+    }
     return res.status(200).json({ message: 'Post deleted' });
-  } catch (error: any) {
+  } catch (error) {
     console.error('Error deleting post:', error);
     return res.status(500).json({ message: 'Internal server error' });
   }
@@ -248,13 +421,11 @@ export const deletePost = async (req: Request, res: Response) => {
 export const getUserPosts = async (req: Request, res: Response) => {
   try {
     const { userId } = req.params;
-
-    const posts = await Post.find({ author: userId, community: { $exists: false } })
-      .sort({ isPinned: -1, createdAt: -1 })
-      .populate('author', 'name avatarUrl readinessIndex followers following');
-
+    const posts = await populatePostQuery(
+      Post.find({ author: userId, community: { $exists: false } }).sort({ isPinned: -1, createdAt: -1 }),
+    );
     return res.status(200).json(posts);
-  } catch (error: any) {
+  } catch (error) {
     console.error('Error fetching user posts:', error);
     return res.status(500).json({ message: 'Internal server error' });
   }
@@ -280,22 +451,20 @@ export const votePoll = async (req: Request, res: Response) => {
       return res.status(400).json({ message: 'Invalid poll option' });
     }
 
-    // Check if user already voted on any option
     const alreadyVoted = post.poll.options.some((opt) =>
-      opt.votes.some((v) => v.toString() === userId.toString())
+      opt.votes.some((v) => v.toString() === userId.toString()),
     );
 
     if (alreadyVoted) {
       return res.status(400).json({ message: 'You have already voted on this poll' });
     }
 
-    const userIdObj = new mongoose.Types.ObjectId(userId);
-    post.poll.options[optionIndex].votes.push(userIdObj);
+    post.poll.options[optionIndex].votes.push(new mongoose.Types.ObjectId(userId));
     post.markModified('poll');
     await post.save();
 
     return res.status(200).json({ poll: post.poll });
-  } catch (error: any) {
+  } catch (error) {
     console.error('Error voting on poll:', error);
     return res.status(500).json({ message: 'Internal server error' });
   }
@@ -315,7 +484,7 @@ export const getTrendingHashtags = async (_req: Request, res: Response) => {
     ]);
 
     return res.status(200).json(trending);
-  } catch (error: any) {
+  } catch (error) {
     console.error('Error fetching trending hashtags:', error);
     return res.status(500).json({ message: 'Internal server error' });
   }
@@ -325,14 +494,13 @@ export const getTrendingHashtags = async (_req: Request, res: Response) => {
 export const getPostsByHashtag = async (req: Request, res: Response) => {
   try {
     const { tag } = req.params;
-
-    const posts = await Post.find({ hashtags: tag.toLowerCase() })
-      .sort({ createdAt: -1 })
-      .populate('author', 'name avatarUrl readinessIndex followers following')
-      .limit(50);
-
+    const posts = await populatePostQuery(
+      Post.find({ hashtags: tag.toLowerCase(), community: { $exists: false } })
+        .sort({ createdAt: -1 })
+        .limit(50),
+    );
     return res.status(200).json(posts);
-  } catch (error: any) {
+  } catch (error) {
     console.error('Error fetching posts by hashtag:', error);
     return res.status(500).json({ message: 'Internal server error' });
   }
@@ -342,13 +510,11 @@ export const getPostsByHashtag = async (req: Request, res: Response) => {
 export const getComments = async (req: Request, res: Response) => {
   try {
     const { postId } = req.params;
-
     const comments = await Comment.find({ post: postId })
       .sort({ createdAt: 1 })
-      .populate('author', 'name avatarUrl readinessIndex');
-
+      .populate('author', COMMENT_AUTHOR_FIELDS);
     return res.status(200).json(comments);
-  } catch (error: any) {
+  } catch (error) {
     console.error('Error fetching comments:', error);
     return res.status(500).json({ message: 'Internal server error' });
   }
@@ -358,26 +524,112 @@ export const addComment = async (req: Request, res: Response) => {
   try {
     const authorId = (req.user as any)?._id;
     const { postId } = req.params;
-    const { content } = req.body;
+    const { content, parentCommentId } = req.body;
 
-    if (!content) {
+    if (!content || !String(content).trim()) {
       return res.status(400).json({ message: 'Comment content is required' });
     }
 
     const comment = new Comment({
       post: postId,
       author: authorId,
-      content,
+      content: String(content).trim(),
+      parentComment: parentCommentId && mongoose.Types.ObjectId.isValid(parentCommentId) ? parentCommentId : undefined,
     });
 
     await comment.save();
-    await Post.findByIdAndUpdate(postId, { $inc: { commentsCount: 1 } });
+    const updatedPost = await Post.findByIdAndUpdate(postId, { $inc: { commentsCount: 1 } });
 
-    const populatedComment = await Comment.findById(comment._id).populate('author', 'name avatarUrl readinessIndex');
+    const actorName = (req.user as any)?.name || 'Someone';
+    if (parentCommentId && mongoose.Types.ObjectId.isValid(parentCommentId)) {
+      const parent = await Comment.findById(parentCommentId).select('author');
+      if (parent) {
+        await notifyUser({
+          userId: parent.author.toString(),
+          actorId: authorId.toString(),
+          type: 'reply',
+          title: `${actorName} replied to your comment`,
+          body: String(content).trim(),
+          link: `/community/feed?post=${postId}`,
+        });
+      }
+    } else if (updatedPost) {
+      await notifyUser({
+        userId: updatedPost.author.toString(),
+        actorId: authorId.toString(),
+        type: 'reply',
+        title: `${actorName} replied to your post`,
+        body: String(content).trim(),
+        link: `/community/feed?post=${postId}`,
+      });
+    }
 
+    const populatedComment = await Comment.findById(comment._id).populate('author', COMMENT_AUTHOR_FIELDS);
     return res.status(201).json(populatedComment);
-  } catch (error: any) {
+  } catch (error) {
     console.error('Error adding comment:', error);
+    return res.status(500).json({ message: 'Internal server error' });
+  }
+};
+
+export const toggleLikeComment = async (req: Request, res: Response) => {
+  try {
+    const userId = (req.user as any)?._id;
+    const { commentId } = req.params;
+    const userIdObj = new mongoose.Types.ObjectId(userId);
+
+    let comment = await Comment.findOneAndUpdate(
+      { _id: commentId, likes: userIdObj },
+      { $pull: { likes: userIdObj } },
+      { new: true },
+    );
+
+    let isLiked = false;
+    if (!comment) {
+      comment = await Comment.findByIdAndUpdate(
+        commentId,
+        { $addToSet: { likes: userIdObj } },
+        { new: true },
+      );
+      isLiked = true;
+    }
+
+    if (!comment) return res.status(404).json({ message: 'Comment not found' });
+
+    return res.status(200).json({
+      likes: comment.likes,
+      likesCount: comment.likes.length,
+      isLiked,
+    });
+  } catch (error) {
+    console.error('Error liking comment:', error);
+    return res.status(500).json({ message: 'Internal server error' });
+  }
+};
+
+export const deleteComment = async (req: Request, res: Response) => {
+  try {
+    const userId = (req.user as any)?._id;
+    const { commentId } = req.params;
+
+    const comment = await Comment.findById(commentId);
+    if (!comment) return res.status(404).json({ message: 'Comment not found' });
+    if (comment.author.toString() !== userId.toString()) {
+      return res.status(403).json({ message: 'You can only delete your own replies' });
+    }
+
+    const childCount = await Comment.countDocuments({ parentComment: comment._id });
+    await Comment.deleteMany({ $or: [{ _id: comment._id }, { parentComment: comment._id }] });
+
+    if (comment.post) {
+      await Post.findByIdAndUpdate(comment.post, { $inc: { commentsCount: -(1 + childCount) } });
+    } else if (comment.video) {
+      await Video.findByIdAndUpdate(comment.video, { $inc: { commentsCount: -(1 + childCount) } });
+    }
+
+    return res.status(200).json({ message: 'Reply deleted', deletedCount: 1 + childCount });
+  } catch (error) {
+    console.error('Error deleting comment:', error);
     return res.status(500).json({ message: 'Internal server error' });
   }
 };
@@ -421,12 +673,23 @@ export const toggleFollow = async (req: Request, res: Response) => {
     await currentUser.save();
     await targetUser.save();
 
+    if (isFollowing) {
+      await notifyUser({
+        userId: targetUser._id.toString(),
+        actorId: userId.toString(),
+        type: 'info',
+        title: `${currentUser.name} followed you`,
+        body: 'Check out their profile and posts in the Community Hub.',
+        link: '/community/feed',
+      });
+    }
+
     return res.status(200).json({
       isFollowing,
       followingCount: currentUser.following.length,
       followersCount: targetUser.followers.length,
     });
-  } catch (error: any) {
+  } catch (error) {
     console.error('Error toggling follow:', error);
     return res.status(500).json({ message: 'Internal server error' });
   }
@@ -445,13 +708,59 @@ export const getFollowSuggestions = async (req: Request, res: Response) => {
     const excludedIds = [...currentUser.following, currentUser._id];
 
     const suggestions = await User.find({ _id: { $nin: excludedIds } })
-      .sort({ 'readinessIndex.overall': -1 })
-      .select('name avatarUrl readinessIndex followers following')
+      .sort({ 'readinessIndex.overall': -1, streak: -1 })
+      .select(AUTHOR_PUBLIC_FIELDS)
       .limit(5);
 
     return res.status(200).json(suggestions);
-  } catch (error: any) {
+  } catch (error) {
     console.error('Error getting follow suggestions:', error);
+    return res.status(500).json({ message: 'Internal server error' });
+  }
+};
+
+// ─── Peer Public Profile ───
+export const getPeerProfile = async (req: Request, res: Response) => {
+  try {
+    const viewerId = (req.user as any)?._id?.toString();
+    const { userId } = req.params;
+
+    if (!mongoose.Types.ObjectId.isValid(userId)) {
+      return res.status(400).json({ message: 'Invalid user ID' });
+    }
+
+    const user = await User.findById(userId).select(AUTHOR_PUBLIC_FIELDS + ' createdAt');
+    if (!user) {
+      return res.status(404).json({ message: 'User not found' });
+    }
+
+    const [postsCount, videosCount] = await Promise.all([
+      Post.countDocuments({ author: userId, community: { $exists: false } }),
+      Video.countDocuments({ author: userId }),
+    ]);
+
+    const isFollowing = viewerId ? user.followers.some((id) => id.toString() === viewerId) : false;
+
+    return res.status(200).json({
+      _id: user._id,
+      name: user.name,
+      avatarUrl: user.avatarUrl,
+      bio: user.bio,
+      githubUrl: user.githubUrl,
+      linkedinUrl: user.linkedinUrl,
+      goal: user.goal,
+      targetDomains: user.targetDomains,
+      streak: user.streak,
+      readinessIndex: user.readinessIndex,
+      followersCount: user.followers.length,
+      followingCount: user.following.length,
+      postsCount,
+      videosCount,
+      isFollowing,
+      joinedAt: user.createdAt,
+    });
+  } catch (error) {
+    console.error('Error fetching peer profile:', error);
     return res.status(500).json({ message: 'Internal server error' });
   }
 };

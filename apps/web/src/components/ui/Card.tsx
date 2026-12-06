@@ -9,11 +9,11 @@ interface CardProps extends HTMLAttributes<HTMLDivElement> {
 }
 
 const variantStyles: Record<CardVariant, string> = {
-  base: 'bg-bg-surface border border-border-subtle',
+  base: 'ps-card',
   interactive:
-    'bg-bg-surface border border-border-subtle hover:border-border-default cursor-pointer transition-colors duration-150',
+    'ps-card ps-card-interactive cursor-pointer',
   accent:
-    'bg-bg-surface border border-border-subtle border-l-2 border-l-accent',
+    'ps-card border-l-2 border-l-accent',
 };
 
 export default function Card({
@@ -25,7 +25,7 @@ export default function Card({
   return (
     <div
       className={clsx(
-        'rounded-lg p-6',
+        'rounded-xl p-6',
         variantStyles[variant],
         className,
       )}

@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { requireAuth } from '../middleware/auth';
+import { aiLimiter } from '../middleware/rateLimiter';
 import {
   createSession,
   sendMessage,
@@ -10,10 +11,10 @@ import {
 
 const router = Router();
 
-router.post('/sessions', requireAuth, createSession);
+router.post('/sessions', requireAuth, aiLimiter, createSession);
 router.get('/sessions', requireAuth, listSessions);
 router.get('/sessions/:id', requireAuth, getSession);
-router.post('/sessions/:id/message', requireAuth, sendMessage);
-router.patch('/sessions/:id/end', requireAuth, endSession);
+router.post('/sessions/:id/message', requireAuth, aiLimiter, sendMessage);
+router.patch('/sessions/:id/end', requireAuth, aiLimiter, endSession);
 
 export default router;

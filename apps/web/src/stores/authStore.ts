@@ -9,6 +9,9 @@ interface User {
   name: string;
   email: string;
   avatarUrl?: string;
+  bio?: string;
+  githubUrl?: string;
+  linkedinUrl?: string;
   emailVerified: boolean;
   onboardingComplete: boolean;
   goal?: string;
@@ -83,13 +86,13 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   logout: async () => {
+    setAccessToken(null);
+    set({ user: null, isAuthenticated: false, isLoading: false });
     try {
       await authService.logoutUser();
     } catch {
-      // Ignore logout errors
+      // Ignore network/server logout errors since local session is already cleared
     }
-    setAccessToken(null);
-    set({ user: null, isAuthenticated: false, isLoading: false });
   },
 
   refreshAuth: async () => {

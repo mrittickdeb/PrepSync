@@ -42,6 +42,7 @@ export default function VideoCall({ roomId, displayName }: VideoCallProps) {
     return () => {
       cleanup();
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [roomId]);
 
   const startMedia = async (): Promise<void> => {

@@ -1,9 +1,11 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { Button } from '@/components/ui';
+import { Button, Avatar } from '@/components/ui';
+import { useToast } from '@/components/ui/Toast';
 import { clsx } from 'clsx';
 import {
   listDMThreads,
+  createDMThread,
   getDMMessages,
   sendDMMessage,
   type DMThreadData,
@@ -11,8 +13,130 @@ import {
 } from '@/services/dm.service';
 import { createRoom } from '@/services/room.service';
 import { uploadFile, formatFileSize, getFileDownloadUrl } from '@/services/upload.service';
+import { socialService, type SuggestionInfo } from '@/services/social.service';
 import { useAuthStore } from '@/stores/authStore';
 import { connectSocket } from '@/services/socket';
+
+function NewDMButton({ onThreadCreated }: { onThreadCreated: (threadId: string) => void }) {
+  const { toast } = useToast();
+  const [open, setOpen] = useState(false);
+  const [suggestions, setSuggestions] = useState<SuggestionInfo[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [query, setQuery] = useState('');
+  const [startingId, setStartingId] = useState<string | null>(null);
+
+  const handleOpen = async () => {
+    setOpen(true);
+    if (suggestions.length > 0) return;
+    setLoading(true);
+    try {
+      const data = await socialService.getFollowSuggestions();
+      setSuggestions(data);
+    } catch {
+      toast('error', 'Failed to load suggested peers.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleStart = async (userId: string) => {
+    if (startingId) return;
+    setStartingId(userId);
+    try {
+      const thread = await createDMThread(userId);
+      setOpen(false);
+      onThreadCreated(thread.threadId);
+    } catch {
+      toast('error', 'Failed to start conversation.');
+    } finally {
+      setStartingId(null);
+    }
+  };
+
+  const filtered = suggestions.filter(
+    (s) =>
+      s.name.toLowerCase().includes(query.toLowerCase()) ||
+      (s.goal && s.goal.toLowerCase().includes(query.toLowerCase())),
+  );
+
+  return (
+    <>
+      <button
+        onClick={handleOpen}
+        className="px-2.5 py-1 rounded-md text-xs font-medium bg-accent/15 text-accent hover:bg-accent/25 transition-colors cursor-pointer"
+        title="Start a new conversation"
+      >
+        + New
+      </button>
+
+      {open && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+          onClick={() => setOpen(false)}
+        >
+          <div
+            className="ps-card w-full max-w-md rounded-2xl p-5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-heading font-sans font-semibold text-text-primary">
+                New Direct Message
+              </h3>
+              <button
+                onClick={() => setOpen(false)}
+                className="p-1 text-text-muted hover:text-text-primary cursor-pointer"
+                aria-label="Close"
+              >
+                ✕
+              </button>
+            </div>
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search peers by name or goal..."
+              className="w-full bg-bg-elevated border border-border-default rounded-lg px-3.5 py-2 text-sm text-text-primary placeholder:text-text-muted focus:outline-none focus:border-accent mb-3"
+              autoFocus
+            />
+            <div className="max-h-72 overflow-y-auto space-y-1.5">
+              {loading ? (
+                <p className="text-sm text-text-muted text-center py-6">Loading peers...</p>
+              ) : filtered.length === 0 ? (
+                <p className="text-sm text-text-muted text-center py-6">
+                  No peers found. Follow peers in the Community Hub to message them quickly.
+                </p>
+              ) : (
+                filtered.map((peer) => (
+                  <button
+                    key={peer._id}
+                    onClick={() => handleStart(peer._id)}
+                    disabled={startingId === peer._id}
+                    className="w-full flex items-center justify-between gap-3 p-2.5 rounded-xl hover:bg-bg-elevated transition-colors text-left cursor-pointer disabled:opacity-60"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <Avatar imageUrl={peer.avatarUrl} name={peer.name} size="sm" />
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-text-primary truncate">
+                          {peer.name}
+                        </p>
+                        <p className="text-xs text-text-muted truncate">
+                          {peer.goal ? `${peer.goal} · ` : ''}Readiness {peer.readinessIndex?.overall ?? 0}
+                        </p>
+                      </div>
+                    </div>
+                    <span className="text-xs text-accent font-medium shrink-0">
+                      {startingId === peer._id ? 'Opening...' : 'Message'}
+                    </span>
+                  </button>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
 
 export default function DMsPage() {
   const { threadId: activeThreadId } = useParams<{ threadId?: string }>();
@@ -113,6 +237,7 @@ export default function DMsPage() {
         socketRef.current.off('dm:read');
       }
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeThreadId]);
 
   useEffect(() => {
@@ -225,6 +350,8 @@ export default function DMsPage() {
 
   const activeThread = threads.find((t) => t.threadId === activeThreadId);
 
+  const { toast } = useToast();
+
   const handleStartPeerRoom = async () => {
     if (!activeThreadId || creatingRoom) return;
     setCreatingRoom(true);
@@ -238,10 +365,10 @@ export default function DMsPage() {
       );
       // Refresh messages to show the invite
       await fetchMessages(activeThreadId);
-      // Navigate to the room
-      navigate('/peer-room');
+      // Navigate directly to the created room
+      navigate(`/peer-room/${room.inviteCode}`);
     } catch {
-      // ignore
+      toast('error', 'Failed to create Peer Room. Please try again.');
     } finally {
       setCreatingRoom(false);
     }
@@ -255,7 +382,7 @@ export default function DMsPage() {
     const isImage = file.type.startsWith('image/');
     const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
     if (!isImage && !isPdf) {
-      alert('Only image and PDF files are supported in direct messages.');
+      toast('warning', 'Only image and PDF files are supported in direct messages.');
       if (fileInputRef.current) fileInputRef.current.value = '';
       return;
     }
@@ -276,7 +403,7 @@ export default function DMsPage() {
       setMessages((prev) => [...prev, newMsg]);
     } catch (err) {
       console.error('File upload/send failed:', err);
-      alert('Failed to send file. Please try again.');
+      toast('error', 'Failed to send file. Please try again.');
     } finally {
       setUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
@@ -299,16 +426,19 @@ export default function DMsPage() {
         isMobile ? "absolute inset-y-0 left-0 w-[280px]" : "w-[300px]",
         isMobile && !threadsPanelOpen && "-translate-x-full"
       )}>
-        <div className="p-4 border-b border-border-subtle flex items-center justify-between">
+        <div className="p-4 border-b border-border-subtle flex items-center justify-between gap-2">
           <h2 className="text-heading text-text-primary font-sans font-semibold">Messages</h2>
-          {isMobile && (
-            <button onClick={() => setThreadsPanelOpen(false)} className="p-1 text-text-muted hover:text-text-primary">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <line x1="18" y1="6" x2="6" y2="18" />
-                <line x1="6" y1="6" x2="18" y2="18" />
-              </svg>
-            </button>
-          )}
+          <div className="flex items-center gap-2">
+            <NewDMButton onThreadCreated={(id) => navigate(`/dms/${id}`)} />
+            {isMobile && (
+              <button onClick={() => setThreadsPanelOpen(false)} className="p-1 text-text-muted hover:text-text-primary">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <line x1="18" y1="6" x2="6" y2="18" />
+                  <line x1="6" y1="6" x2="18" y2="18" />
+                </svg>
+              </button>
+            )}
+          </div>
         </div>
         <div className="flex-1 overflow-y-auto">
           {loadingThreads ? (

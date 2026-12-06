@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Outlet, useLocation } from 'react-router-dom';
+import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import Sidebar from './Sidebar';
 import TopBar from './TopBar';
 import { SessionConfigModal } from '@/features/ai-room';
@@ -27,6 +27,8 @@ export default function AppLayout() {
   const [isMobile, setIsMobile] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const user = useAuthStore((s) => s.user);
+  const logout = useAuthStore((s) => s.logout);
+  const navigate = useNavigate();
 
   // Auto-collapse sidebar on smaller screens
   useEffect(() => {
@@ -104,7 +106,7 @@ export default function AppLayout() {
     'PrepSync';
 
   return (
-    <div className="min-h-screen bg-bg-base">
+    <div className="min-h-screen bg-bg-base ps-ambient-bg">
       <Sidebar
         userName={user?.name || 'User'}
         userAvatar={user?.avatarUrl}
@@ -116,13 +118,17 @@ export default function AppLayout() {
         onToggle={() => setSidebarCollapsed((v) => !v)}
       />
       <div
-        className="transition-all duration-200"
-        style={{ marginLeft: isMobile ? 0 : (sidebarCollapsed ? 64 : 240) }}
+        className="transition-all duration-200 min-w-0"
+        style={{ marginLeft: isMobile ? 0 : (sidebarCollapsed ? 64 : 256) }}
       >
         <TopBar 
           title={pageTitle} 
           userName={user?.name || 'User'} 
           userAvatar={user?.avatarUrl}
+          onLogout={async () => {
+            await logout();
+            navigate('/login');
+          }}
           onMenuClick={isMobile ? () => setMobileMenuOpen(true) : undefined}
         />
         <Outlet />

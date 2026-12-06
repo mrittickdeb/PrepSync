@@ -1,11 +1,14 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import { clsx } from 'clsx';
 import Avatar from '../ui/Avatar';
+import { streamService } from '@/services/stream.service';
 
 interface CommunitySidebarProps {
   userName?: string;
   userAvatar?: string;
+  readinessScore?: number;
+  streak?: number;
   onToggle?: () => void;
   collapsed?: boolean;
   mobileOpen?: boolean;
@@ -14,14 +17,18 @@ interface CommunitySidebarProps {
 
 interface NavItem {
   label: string;
+  subtitle: string;
   path: string;
+  badge?: string;
   icon: React.ReactNode;
 }
 
 function FeedIcon() {
   return (
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
+      <path d="M4 11a9 9 0 0 1 9 9" />
+      <path d="M4 4a16 16 0 0 1 16 16" />
+      <circle cx="5" cy="19" r="1.5" fill="currentColor" />
     </svg>
   );
 }
@@ -40,8 +47,8 @@ function ExploreIcon() {
 function WatchIcon() {
   return (
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-      <polygon points="23 7 16 12 23 17 23 7" />
-      <rect x="1" y="5" width="15" height="14" rx="2" ry="2" />
+      <rect x="2" y="4" width="20" height="16" rx="3" />
+      <polygon points="10 8.5 16 12 10 15.5 10 8.5" fill="currentColor" stroke="none" />
     </svg>
   );
 }
@@ -49,39 +56,62 @@ function WatchIcon() {
 function LiveIcon() {
   return (
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M12 2a10 10 0 0 0-10 10c0 2.5 1 4.8 2.6 6.4L6 17a7 7 0 0 1-1-4 7 7 0 0 1 7-7 7 7 0 0 1 7 7c0 1.5-.5 3-1.4 4.1l1.4 1.4A9.9 9.9 0 0 0 22 12 10 10 0 0 0 12 2z" />
-      <path d="M12 6a6 6 0 0 0-6 6c0 1.5.6 2.9 1.5 3.9l1.4-1.4a4 4 0 0 1-.9-2.5 4 4 0 0 1 4-4 4 4 0 0 1 4 4c0 .9-.3 1.8-.9 2.5l1.4 1.4A5.9 5.9 0 0 0 18 12a6 6 0 0 0-6-6z" />
-      <circle cx="12" cy="12" r="2" />
+      <circle cx="12" cy="12" r="2.2" fill="currentColor" />
+      <path d="M16.24 7.76a6 6 0 0 1 0 8.49" />
+      <path d="M7.76 16.24a6 6 0 0 1 0-8.49" />
+      <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+      <path d="M4.93 19.07a10 10 0 0 1 0-14.14" />
     </svg>
   );
 }
 
 const communityNavItems: NavItem[] = [
-  { label: 'Social Feed', path: '/community/feed', icon: <FeedIcon /> },
-  { label: 'Communities', path: '/community/explore', icon: <ExploreIcon /> },
-  { label: 'Watch Video', path: '/community/watch', icon: <WatchIcon /> },
-  { label: 'Live Stream', path: '/community/live', icon: <LiveIcon /> },
+  { label: 'Social Feed', subtitle: 'Peer posts & code', path: '/community/feed', icon: <FeedIcon /> },
+  { label: 'Communities', subtitle: 'Topic peer rooms', path: '/community/explore', icon: <ExploreIcon /> },
+  { label: 'Watch Video', subtitle: 'Talks & reviews', path: '/community/watch', icon: <WatchIcon /> },
+  { label: 'Live Stream', subtitle: 'Live coding', path: '/community/live', badge: 'LIVE', icon: <LiveIcon /> },
 ];
 
 export default function CommunitySidebar({
   userName = 'User',
   userAvatar,
+  readinessScore,
+  streak,
   onToggle,
   collapsed = false,
   mobileOpen = false,
   onMobileClose,
 }: CommunitySidebarProps) {
   const location = useLocation();
+  const [liveCount, setLiveCount] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    const fetchLiveCount = () => {
+      streamService
+        .listActiveStreams(undefined, undefined, 'live')
+        .then((streams) => {
+          if (active) setLiveCount(streams.length);
+        })
+        .catch(() => {});
+    };
+    fetchLiveCount();
+    const timer = setInterval(fetchLiveCount, 60000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, []);
 
   useEffect(() => {
     if (mobileOpen && onMobileClose) {
       onMobileClose();
     }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [location.pathname]);
 
   return (
     <>
-      {/* Mobile backdrop */}
       {mobileOpen && (
         <div
           className="md:hidden fixed inset-0 bg-black/60 z-40"
@@ -94,71 +124,82 @@ export default function CommunitySidebar({
           'fixed left-0 top-0 h-screen bg-bg-surface border-r border-border-subtle flex flex-col z-50 transition-transform duration-200',
           collapsed ? 'w-16' : 'w-64',
           'md:translate-x-0',
-          mobileOpen ? 'translate-x-0 w-64' : '-translate-x-full'
+          mobileOpen ? 'translate-x-0 w-64' : '-translate-x-full',
         )}
       >
         {/* Logo + Toggle */}
         <div className={clsx('flex items-center h-16 border-b border-border-subtle shrink-0', collapsed ? 'justify-center px-2' : 'justify-between px-5')}>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2.5">
             <div className="w-7 h-7 rounded-md bg-accent flex items-center justify-center shrink-0">
               <span className="text-[11px] font-bold text-text-inverse font-mono">PS</span>
             </div>
             {!collapsed && (
-              <span className="text-heading text-text-primary font-sans font-semibold">
-                PrepSync Hub
-              </span>
+              <div className="flex items-baseline gap-1.5">
+                <span className="text-heading text-text-primary font-sans font-semibold">
+                  PrepSync
+                </span>
+                <span className="text-[10px] font-mono font-semibold text-accent uppercase tracking-wider">
+                  Hub
+                </span>
+              </div>
             )}
           </div>
           {onToggle && !collapsed && (
             <button
               onClick={onToggle}
-              className="w-8 h-8 rounded-md flex items-center justify-center text-text-muted hover:text-text-primary hover:bg-bg-overlay transition-colors"
+              className="w-8 h-8 rounded-md flex items-center justify-center text-text-muted hover:text-text-primary hover:bg-bg-overlay transition-colors cursor-pointer"
               title="Collapse sidebar"
             >
-              <svg
-                width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"
-              >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                 <polyline points="15 18 9 12 15 6" />
               </svg>
             </button>
           )}
         </div>
 
-        {/* Expand toggle when collapsed */}
         {onToggle && collapsed && (
           <button
             onClick={onToggle}
-            className="mx-auto mt-2 w-10 h-8 rounded-md flex items-center justify-center text-text-muted hover:text-accent hover:bg-bg-overlay transition-colors"
+            className="mx-auto mt-2 w-10 h-8 rounded-md flex items-center justify-center text-text-muted hover:text-accent hover:bg-bg-overlay transition-colors cursor-pointer"
             title="Expand sidebar"
           >
-            <svg
-              width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-              strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"
-            >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
               <polyline points="9 18 15 12 9 6" />
             </svg>
           </button>
         )}
 
-        {/* User Profile Info */}
+        {/* User Profile Card */}
         {!collapsed && (
-          <div className="px-4 py-4 border-b border-border-subtle">
+          <div className="px-4 py-3.5 border-b border-border-subtle">
             <div className="flex items-center gap-3">
               <Avatar name={userName} imageUrl={userAvatar} size="sm" />
               <div className="flex-1 min-w-0">
-                <p className="text-body text-text-primary font-sans truncate">{userName}</p>
-                <p className="text-[10px] text-accent font-sans font-medium uppercase tracking-wider">
-                  Community Member
-                </p>
+                <p className="text-body text-text-primary font-sans font-medium truncate">{userName}</p>
+                <div className="flex items-center gap-2 text-[10px] font-mono text-text-muted">
+                  {readinessScore !== undefined && (
+                    <span className="text-accent font-semibold">Score {readinessScore}</span>
+                  )}
+                  {streak !== undefined && streak > 0 && (
+                    <span>· {streak}d streak</span>
+                  )}
+                  {readinessScore === undefined && !streak && (
+                    <span className="text-accent uppercase tracking-wider">Peer Hub</span>
+                  )}
+                </div>
               </div>
             </div>
           </div>
         )}
 
-        {/* Social Navigation Links */}
+        {/* Navigation Links */}
         <nav className="flex-1 py-3 px-2 overflow-y-auto">
-          <ul className="flex flex-col gap-0.5">
+          {!collapsed && (
+            <p className="px-3 pb-2 text-[10px] font-mono uppercase tracking-wider text-text-muted">
+              Creator & Peer Hub
+            </p>
+          )}
+          <ul className="flex flex-col gap-1">
             {communityNavItems.map((item) => {
               const isActive = location.pathname === item.path || location.pathname.startsWith(item.path + '/');
               return (
@@ -166,9 +207,9 @@ export default function CommunitySidebar({
                   <NavLink
                     to={item.path}
                     className={clsx(
-                      'flex items-center gap-3 px-3 py-[10px] rounded-md text-body font-sans transition-colors duration-150 relative',
+                      'flex items-center gap-3 px-3 py-2.5 rounded-lg text-body font-sans transition-colors duration-150 relative',
                       isActive
-                        ? 'text-accent bg-accent-dim'
+                        ? 'text-accent bg-accent-dim font-medium'
                         : 'text-text-secondary hover:text-text-primary hover:bg-bg-overlay',
                       collapsed && 'justify-center px-0',
                     )}
@@ -177,8 +218,22 @@ export default function CommunitySidebar({
                     {isActive && (
                       <span className="absolute left-0 top-1/2 -translate-y-1/2 w-[3px] h-5 bg-accent rounded-r-sm" />
                     )}
-                    <span className={clsx(collapsed && 'ml-0')}>{item.icon}</span>
-                    {!collapsed && <span>{item.label}</span>}
+                    <span className="shrink-0">{item.icon}</span>
+                    {!collapsed && (
+                      <div className="flex-1 min-w-0 flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="leading-tight truncate">{item.label}</div>
+                          <div className="text-[10px] text-text-muted font-normal truncate">{item.subtitle}</div>
+                        </div>
+                        {item.badge && (
+                          <span className="px-1.5 py-0.5 rounded bg-danger/15 text-danger text-[9px] font-mono font-bold tracking-wider">
+                            {item.path === '/community/live' && liveCount > 0
+                              ? `${liveCount} LIVE`
+                              : item.badge}
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </NavLink>
                 </li>
               );
@@ -192,9 +247,9 @@ export default function CommunitySidebar({
             to="/dashboard"
             className={clsx(
               'flex items-center gap-3 px-3 py-[10px] rounded-md text-caption font-sans border border-border-subtle hover:border-text-secondary hover:bg-bg-overlay text-text-secondary transition-colors duration-150',
-              collapsed && 'justify-center px-0'
+              collapsed && 'justify-center px-0',
             )}
-            title={collapsed ? "Back to Workspace" : undefined}
+            title={collapsed ? 'Back to Workspace' : undefined}
           >
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
               <line x1="19" y1="12" x2="5" y2="12" />

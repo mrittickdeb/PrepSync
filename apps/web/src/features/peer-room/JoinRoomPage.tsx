@@ -41,9 +41,15 @@ export default function JoinRoomPage() {
     setJoining(true);
     setError('');
     try {
-      await joinRoom(roomId, isAuthenticated ? undefined : guestName);
+      const cleanGuest = guestName.trim();
+      await joinRoom(roomId, isAuthenticated ? undefined : cleanGuest);
+      if (!isAuthenticated && cleanGuest) {
+        sessionStorage.setItem('prepsync_guest_name', cleanGuest);
+      }
       // Navigate to the persistent peer room page URL
-      navigate(`/peer-room/${inviteCode}`);
+      navigate(`/peer-room/${inviteCode}`, {
+        state: { joinedFromInvite: true, guestName: isAuthenticated ? undefined : cleanGuest },
+      });
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to join room');
     } finally {
@@ -83,7 +89,7 @@ export default function JoinRoomPage() {
   return (
     <div className="min-h-screen bg-bg-base flex items-center justify-center">
       <div className="max-w-sm w-full mx-auto px-6">
-        <div className="bg-bg-surface border border-border-subtle rounded-xl p-6 text-center">
+        <div className="ps-card rounded-2xl p-6 text-center">
           <div className="w-14 h-14 rounded-full bg-accent/10 flex items-center justify-center mx-auto mb-4">
             <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--color-accent)" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
               <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
