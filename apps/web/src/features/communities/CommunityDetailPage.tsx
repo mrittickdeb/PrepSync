@@ -413,7 +413,7 @@ export default function CommunityDetailPage() {
                               {member.name}
                             </p>
                             <p className="text-[10px] text-text-muted font-mono truncate">
-                              {toHandle(member.name)}
+                              {toHandle(member.name, (member as any).prepId)}
                             </p>
                           </div>
                         </div>

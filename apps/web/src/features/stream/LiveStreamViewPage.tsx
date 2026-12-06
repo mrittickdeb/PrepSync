@@ -18,6 +18,7 @@ import { useToast } from '@/components/ui/Toast';
 import { streamService, StreamInfo } from '@/services/stream.service';
 import { socialService } from '@/services/social.service';
 import { getLiveKitToken } from '@/services/livekit.service';
+import api, { setAccessToken } from '@/services/api';
 import PeerProfileModal from '@/features/feed/PeerProfileModal';
 import { formatCompactCount } from '@/features/feed/feedUtils';
 import { useAuthStore } from '@/stores/authStore';
@@ -40,6 +41,7 @@ export default function LiveStreamViewPage() {
   const { streamId } = useParams<{ streamId: string }>();
   const navigate = useNavigate();
   const currentUser = useAuthStore((s) => s.user);
+  const setUser = useAuthStore((s) => s.setUser);
   const { toast } = useToast();
 
   const [stream, setStream] = useState<StreamInfo | null>(null);
@@ -56,9 +58,18 @@ export default function LiveStreamViewPage() {
   const [profileUserId, setProfileUserId] = useState<string | null>(null);
 
   useEffect(() => {
-    if (streamId) {
-      fetchStream();
+    if (!streamId) return;
+    const hashToken = window.location.hash.match(/token=([^&]+)/)?.[1];
+    if (hashToken) {
+      setAccessToken(decodeURIComponent(hashToken));
+      if (!currentUser) {
+        api
+          .get('/users/me')
+          .then(({ data }) => setUser(data))
+          .catch(() => {});
+      }
     }
+    fetchStream();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [streamId]);
 

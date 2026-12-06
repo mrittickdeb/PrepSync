@@ -3,10 +3,18 @@ import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import Sidebar from './Sidebar';
 import TopBar from './TopBar';
 import { SessionConfigModal } from '@/features/ai-room';
+import { Avatar } from '@/components/ui';
 import { useAuthStore } from '@/stores/authStore';
 import { useNotificationStore } from '@/stores/notificationStore';
 import { useThemeStore } from '@/stores/themeStore';
 import { connectSocket, disconnectSocket } from '@/services/socket';
+
+interface IncomingCall {
+  threadId: string;
+  callId: string;
+  mode: 'audio' | 'video';
+  caller: { _id: string; name: string; prepId?: string; avatarUrl?: string };
+}
 
 const PAGE_TITLES: Record<string, string> = {
   '/dashboard': 'Dashboard',
@@ -24,6 +32,7 @@ export default function AppLayout() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [groupCallActive, setGroupCallActive] = useState(false);
   const [showSessionConfig, setShowSessionConfig] = useState(false);
+  const [incomingCall, setIncomingCall] = useState<IncomingCall | null>(null);
   const [isMobile, setIsMobile] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const user = useAuthStore((s) => s.user);
@@ -88,10 +97,22 @@ export default function AppLayout() {
       }
 
       socket.on('connect', onConnect);
+      socket.on('dm:call-invite', (data: IncomingCall) => {
+        if (data?.caller?._id && data.caller._id !== user._id) {
+          setIncomingCall(data);
+        }
+      });
+      socket.on('dm:call-end', (data: { callId?: string }) => {
+        setIncomingCall((prev) =>
+          prev && (!data?.callId || prev.callId === data.callId) ? null : prev,
+        );
+      });
       const cleanSocket = initSocket(socket);
 
       return () => {
         socket.off('connect', onConnect);
+        socket.off('dm:call-invite');
+        socket.off('dm:call-end');
         cleanSocket();
         disconnectSocket();
       };
@@ -139,6 +160,64 @@ export default function AppLayout() {
         isOpen={showSessionConfig}
         onClose={() => setShowSessionConfig(false)}
       />
+
+      {/* Global Incoming DM Audio / Video Call Alert */}
+      {incomingCall && (
+        <div className="fixed bottom-5 right-5 z-50 w-80 max-w-[calc(100vw-2rem)] bg-bg-surface border border-accent/60 rounded-2xl p-4 shadow-2xl animate-modal-enter">
+          <div className="flex items-center gap-3 mb-3">
+            <Avatar
+              name={incomingCall.caller.name}
+              imageUrl={incomingCall.caller.avatarUrl}
+              size="md"
+            />
+            <div className="min-w-0 flex-1">
+              <p className="text-body font-semibold text-text-primary truncate">
+                {incomingCall.caller.name}
+              </p>
+              <p className="text-caption font-mono text-accent truncate">
+                {incomingCall.caller.prepId || 'Peer'} · Incoming{' '}
+                {incomingCall.mode === 'video' ? 'Video Chat' : 'Audio Call'}
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                connectSocket().emit('dm:call-decline', {
+                  threadId: incomingCall.threadId,
+                  targetUserId: incomingCall.caller._id,
+                  callId: incomingCall.callId,
+                });
+                setIncomingCall(null);
+              }}
+              className="flex-1 py-2 rounded-xl bg-danger/15 border border-danger/40 text-danger text-xs font-semibold cursor-pointer hover:bg-danger/25"
+            >
+              Decline
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const call = incomingCall;
+                setIncomingCall(null);
+                connectSocket().emit('dm:call-accept', {
+                  threadId: call.threadId,
+                  targetUserId: call.caller._id,
+                  callId: call.callId,
+                  mode: call.mode,
+                  acceptor: { _id: user?._id, name: user?.name, prepId: user?.prepId },
+                });
+                navigate(
+                  `/dms/${call.threadId}?call=1&mode=${call.mode}&role=callee&callId=${encodeURIComponent(call.callId)}`,
+                );
+              }}
+              className="flex-1 py-2 rounded-xl bg-success text-white text-xs font-semibold cursor-pointer hover:opacity-90"
+            >
+              Accept {incomingCall.mode === 'video' ? '📹' : '📞'}
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

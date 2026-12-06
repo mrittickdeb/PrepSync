@@ -7,6 +7,7 @@ let refreshPromise: Promise<void> | null = null;
 interface User {
   _id: string;
   name: string;
+  prepId?: string;
   email: string;
   avatarUrl?: string;
   bio?: string;
@@ -18,6 +19,8 @@ interface User {
   targetDomains: string[];
   weeklyGoal: number;
   streak: number;
+  followers?: string[];
+  following?: string[];
   readinessIndex: {
     overall: number;
     dsa: number;
@@ -134,8 +137,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   fetchUser: async () => {
+    const alreadyAuthed = get().isAuthenticated;
     try {
-      set({ isLoading: true });
+      if (!alreadyAuthed) {
+        set({ isLoading: true });
+      }
       const user = await authService.getMe();
       set({
         user: user as unknown as User,
@@ -143,7 +149,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         isLoading: false,
       });
     } catch {
-      set({ user: null, isAuthenticated: false, isLoading: false });
+      if (!alreadyAuthed) {
+        set({ user: null, isAuthenticated: false, isLoading: false });
+      }
       throw new Error('Failed to fetch user profile');
     }
   },

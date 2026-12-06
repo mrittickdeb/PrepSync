@@ -39,7 +39,8 @@ export function formatCompactCount(n: number): string {
   return String(n);
 }
 
-export function toHandle(name: string): string {
+export function toHandle(name: string, prepId?: string): string {
+  if (prepId) return prepId;
   return '@' + name.toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, 18);
 }
 

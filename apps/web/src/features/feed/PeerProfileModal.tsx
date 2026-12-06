@@ -149,7 +149,18 @@ export default function PeerProfileModal({
                   <h4 className="text-title text-text-primary font-sans font-semibold truncate">
                     {profile.name}
                   </h4>
-                  <p className="text-caption text-text-muted font-mono">{toHandle(profile.name)}</p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const tag = toHandle(profile.name, profile.prepId);
+                      navigator.clipboard?.writeText(tag);
+                      toast('success', `Copied ${tag}`);
+                    }}
+                    className="text-caption text-accent font-mono hover:underline cursor-pointer text-left"
+                    title="Click to copy PrepSync ID"
+                  >
+                    {toHandle(profile.name, profile.prepId)} 📋
+                  </button>
                   <div className="flex items-center gap-2 mt-1.5 flex-wrap">
                     {profile.goal && (
                       <span className="text-[10px] px-2 py-0.5 rounded-full bg-bg-elevated border border-border-subtle text-text-secondary font-sans capitalize">
@@ -238,7 +249,7 @@ export default function PeerProfileModal({
             )}
 
             {/* Stats Row */}
-            <div className="grid grid-cols-4 gap-2 bg-bg-elevated/60 border border-border-subtle rounded-xl p-3 text-center">
+            <div className="grid grid-cols-5 gap-2 bg-bg-elevated/60 border border-border-subtle rounded-xl p-3 text-center">
               <div>
                 <p className="text-heading text-accent font-mono font-semibold">
                   {profile.readinessIndex?.overall ?? 0}
@@ -250,6 +261,12 @@ export default function PeerProfileModal({
                   {formatCompactCount(profile.followersCount)}
                 </p>
                 <p className="text-[10px] text-text-muted font-sans uppercase">Followers</p>
+              </div>
+              <div>
+                <p className="text-heading text-text-primary font-mono font-semibold">
+                  {formatCompactCount(profile.followingCount)}
+                </p>
+                <p className="text-[10px] text-text-muted font-sans uppercase">Following</p>
               </div>
               <div>
                 <p className="text-heading text-text-primary font-mono font-semibold">

@@ -18,6 +18,7 @@ export interface IUser extends Document {
   passwordHash?: string;
   googleId?: string;
   name: string;
+  prepId?: string;
   avatarUrl?: string;
   bio?: string;
   githubUrl?: string;
@@ -85,6 +86,14 @@ const userSchema = new Schema<IUser>(
       minlength: 2,
       maxlength: 60,
     },
+    prepId: {
+      type: String,
+      unique: true,
+      sparse: true,
+      lowercase: true,
+      trim: true,
+      index: true,
+    },
     avatarUrl: { type: String },
     bio: { type: String, maxlength: 240, default: '' },
     githubUrl: { type: String, maxlength: 200, default: '' },
@@ -122,7 +131,17 @@ const userSchema = new Schema<IUser>(
   },
 );
 
-// ===== Methods =====
+// ===== Hooks & Methods =====
+
+userSchema.pre('save', async function (this: IUser) {
+  if (!this.prepId) {
+    const { generateUniquePrepId } = await import('../lib/prepId');
+    this.prepId = await generateUniquePrepId(
+      this.constructor as Model<IUser>,
+      this.name,
+    );
+  }
+});
 
 userSchema.methods.isLocked = function (this: IUser): boolean {
   return !!(this.lockUntil && this.lockUntil > new Date());

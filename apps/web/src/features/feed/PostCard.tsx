@@ -370,7 +370,7 @@ export default function PostCard({
                 </span>
               )}
               <span className="text-caption text-text-muted font-mono truncate">
-                {toHandle(post.author.name)}
+                {toHandle(post.author.name, post.author.prepId)}
               </span>
               <span className="text-caption text-text-muted font-mono">
                 · {formatRelativeTime(post.createdAt)}
@@ -701,7 +701,7 @@ export default function PostCard({
                 {post.quotedPost.author.name}
               </button>
               <span className="text-[11px] text-text-muted font-mono">
-                {toHandle(post.quotedPost.author.name)} · {formatRelativeTime(post.quotedPost.createdAt)}
+                {toHandle(post.quotedPost.author.name, post.quotedPost.author.prepId)} · {formatRelativeTime(post.quotedPost.createdAt)}
               </span>
             </div>
             <p className="text-caption text-text-secondary whitespace-pre-wrap line-clamp-4">

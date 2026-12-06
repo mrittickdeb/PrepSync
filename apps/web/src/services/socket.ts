@@ -1,6 +1,12 @@
 import { io, Socket } from 'socket.io-client';
 
-const SOCKET_URL = import.meta.env.VITE_API_URL?.replace('/api', '') || 'http://localhost:3001';
+const SOCKET_URL =
+  import.meta.env.VITE_API_URL?.replace('/api', '') ||
+  (typeof window !== 'undefined' && window.location.protocol === 'https:'
+    ? window.location.origin
+    : typeof window !== 'undefined' && window.location.hostname !== 'localhost'
+      ? `${window.location.protocol}//${window.location.hostname}:3001`
+      : 'http://localhost:3001');
 
 let socket: Socket | null = null;
 

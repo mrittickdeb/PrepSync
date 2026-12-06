@@ -2,7 +2,7 @@ import { Request, Response } from 'express';
 import { LiveStream, User } from '../models';
 import { notifyUser } from '../lib/notify';
 
-const HOST_STREAM_FIELDS = 'name avatarUrl readinessIndex streak followers';
+const HOST_STREAM_FIELDS = 'name prepId avatarUrl readinessIndex streak followers';
 
 function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

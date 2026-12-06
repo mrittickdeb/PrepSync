@@ -7,10 +7,12 @@ import {
   endSession,
   getSession,
   listSessions,
+  transcribeAudio,
 } from '../controllers/session.controller';
 
 const router = Router();
 
+router.post('/sessions/transcribe', requireAuth, aiLimiter, transcribeAudio);
 router.post('/sessions', requireAuth, aiLimiter, createSession);
 router.get('/sessions', requireAuth, listSessions);
 router.get('/sessions/:id', requireAuth, getSession);

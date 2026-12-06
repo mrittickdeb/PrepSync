@@ -387,7 +387,7 @@ export default function PostComposer({
             <div className="flex items-center gap-2 mb-1">
               <Avatar name={quotedPost.author.name} imageUrl={quotedPost.author.avatarUrl} size="sm" />
               <span className="text-caption font-semibold text-text-primary">{quotedPost.author.name}</span>
-              <span className="text-[11px] text-text-muted font-mono">{toHandle(quotedPost.author.name)}</span>
+              <span className="text-[11px] text-text-muted font-mono">{toHandle(quotedPost.author.name, quotedPost.author.prepId)}</span>
               <span className="text-[11px] text-text-muted font-mono">· {formatRelativeTime(quotedPost.createdAt)}</span>
             </div>
             <p className="text-caption text-text-secondary line-clamp-3 whitespace-pre-wrap">

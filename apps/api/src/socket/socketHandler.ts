@@ -64,13 +64,11 @@ const checkAndCleanupRoom = async (roomId: string) => {
 };
 
 export function initSocketServer(httpServer: HttpServer): Server {
-  const allowedOrigin = env.CLIENT_URL.endsWith('/') 
-    ? env.CLIENT_URL.slice(0, -1) 
-    : env.CLIENT_URL;
+  const { corsOriginChecker } = require('../config/cors');
 
   io = new Server(httpServer, {
     cors: {
-      origin: [allowedOrigin, allowedOrigin + '/'],
+      origin: corsOriginChecker,
       credentials: true,
     },
     pingInterval: 25000,
@@ -204,7 +202,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
           replyTo: data.replyTo,
         });
 
-        const populated = await message.populate('userId', 'name avatarUrl');
+        const populated = await message.populate('userId', 'name prepId avatarUrl');
 
         // Broadcast to all group members
         io.to(`group:${data.groupId}`).emit('group:message', populated);
@@ -275,7 +273,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
           lastMessagePreview: data.content.slice(0, 80),
         }).lean();
 
-        const populated = await message.populate('senderId', 'name avatarUrl');
+        const populated = await message.populate('senderId', 'name prepId avatarUrl');
 
         // Broadcast to thread participants
         io.to(`dm:${data.threadId}`).emit('dm:message', populated);
@@ -316,6 +314,104 @@ export function initSocketServer(httpServer: HttpServer): Server {
     socket.on('dm:typing', (data: { threadId: string; displayName: string }) => {
       socket.to(`dm:${data.threadId}`).emit('dm:typing', {
         displayName: data.displayName,
+      });
+    });
+
+    // ===== DM AUDIO / VIDEO CALL SIGNALING =====
+
+    socket.on(
+      'dm:call-invite',
+      (data: {
+        threadId: string;
+        targetUserId: string;
+        callId: string;
+        mode: 'audio' | 'video';
+        caller: { _id: string; name: string; prepId?: string; avatarUrl?: string };
+      }) => {
+        if (!data.targetUserId || !data.threadId) return;
+        io.to(`user:${data.targetUserId}`).emit('dm:call-invite', data);
+        socket.to(`dm:${data.threadId}`).emit('dm:call-invite', data);
+      },
+    );
+
+    socket.on(
+      'dm:call-accept',
+      (data: {
+        threadId: string;
+        targetUserId: string;
+        callId: string;
+        mode: 'audio' | 'video';
+        acceptor?: { _id: string; name: string; prepId?: string };
+      }) => {
+        if (data.targetUserId) {
+          io.to(`user:${data.targetUserId}`).emit('dm:call-accept', data);
+        }
+        if (data.threadId) {
+          socket.to(`dm:${data.threadId}`).emit('dm:call-accept', data);
+        }
+      },
+    );
+
+    socket.on(
+      'dm:call-decline',
+      (data: { threadId: string; targetUserId: string; callId: string; reason?: string }) => {
+        if (data.targetUserId) {
+          io.to(`user:${data.targetUserId}`).emit('dm:call-decline', data);
+        }
+        if (data.threadId) {
+          socket.to(`dm:${data.threadId}`).emit('dm:call-decline', data);
+        }
+      },
+    );
+
+    socket.on(
+      'dm:call-end',
+      (data: { threadId: string; targetUserId?: string; callId?: string }) => {
+        if (data.targetUserId) {
+          io.to(`user:${data.targetUserId}`).emit('dm:call-end', data);
+        }
+        if (data.threadId) {
+          socket.to(`dm:${data.threadId}`).emit('dm:call-end', data);
+          socket.to(`dm:call:${data.threadId}`).emit('dm:call-end', data);
+        }
+      },
+    );
+
+    socket.on('dm:call-join', (data: { threadId: string; userId?: string }) => {
+      if (!data.threadId) return;
+      socket.join(`dm:call:${data.threadId}`);
+      socket.to(`dm:call:${data.threadId}`).emit('dm:call-peer-joined', {
+        socketId: socket.id,
+        userId: data.userId,
+      });
+    });
+
+    socket.on('dm:call-leave', (data: { threadId: string }) => {
+      if (!data.threadId) return;
+      socket.leave(`dm:call:${data.threadId}`);
+      socket.to(`dm:call:${data.threadId}`).emit('dm:call-peer-left', {
+        socketId: socket.id,
+      });
+    });
+
+    socket.on('dm:webrtc-offer', (data: { threadId: string; offer: any }) => {
+      socket.to(`dm:call:${data.threadId}`).emit('dm:webrtc-offer', {
+        offer: data.offer,
+        socketId: socket.id,
+      });
+    });
+
+    socket.on('dm:webrtc-answer', (data: { threadId: string; answer: any }) => {
+      socket.to(`dm:call:${data.threadId}`).emit('dm:webrtc-answer', {
+        answer: data.answer,
+        socketId: socket.id,
+      });
+    });
+
+    socket.on('dm:webrtc-ice', (data: { threadId: string; candidate: any }) => {
+      socket.to(`dm:call:${data.threadId}`).emit('dm:webrtc-ice', {
+        candidate: data.candidate,
+        socketId: socket.id,
       });
     });
 
@@ -444,6 +540,9 @@ export function initSocketServer(httpServer: HttpServer): Server {
         if (roomName.startsWith('editor:')) {
           const roomId = roomName.slice(7);
           setTimeout(() => checkAndCleanupRoom(roomId), 100);
+        }
+        if (roomName.startsWith('dm:call:')) {
+          socket.to(roomName).emit('dm:call-peer-left', { socketId: socket.id });
         }
       }
     });

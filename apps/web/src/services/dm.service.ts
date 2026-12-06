@@ -3,7 +3,21 @@ import api from './api';
 export interface DMPartner {
   _id: string;
   name: string;
+  prepId?: string;
   avatarUrl?: string;
+}
+
+export interface PeerSearchResult {
+  _id: string;
+  name: string;
+  prepId?: string;
+  avatarUrl?: string;
+  bio?: string;
+  goal?: string;
+  targetDomains?: string[];
+  streak?: number;
+  readinessIndex?: { overall: number };
+  isFollowing?: boolean;
 }
 
 export interface DMThreadData {
@@ -16,10 +30,16 @@ export interface DMThreadData {
 export interface DMMessageData {
   _id: string;
   threadId: string;
-  senderId: { _id: string; name: string; avatarUrl?: string };
+  senderId: { _id: string; name: string; prepId?: string; avatarUrl?: string };
   content?: string;
-  type: 'text' | 'file' | 'system';
-  attachments?: { url: string; filename: string; filesize: number; type: 'image' | 'pdf' }[];
+  type: 'text' | 'file' | 'voice' | 'system';
+  attachments?: {
+    url: string;
+    filename: string;
+    filesize: number;
+    type: 'image' | 'pdf' | 'audio' | 'voice' | 'video';
+    duration?: number;
+  }[];
   readBy?: string[];
   replyTo?: {
     messageId: string;
@@ -34,8 +54,23 @@ export async function listDMThreads(): Promise<{ threads: DMThreadData[] }> {
   return data;
 }
 
-export async function createDMThread(recipientId: string): Promise<{ threadId: string; existing: boolean }> {
-  const { data } = await api.post('/dms', { recipientId });
+export async function searchPeers(query = ''): Promise<PeerSearchResult[]> {
+  const { data } = await api.get<{ users: PeerSearchResult[] }>('/users/search', {
+    params: query.trim() ? { q: query.trim(), limit: 25 } : { limit: 20 },
+  });
+  return data.users || [];
+}
+
+export async function createDMThread(
+  target: string | { recipientId?: string; recipientPrepId?: string },
+): Promise<{ threadId: string; existing: boolean; partner?: DMPartner }> {
+  const payload =
+    typeof target === 'string'
+      ? target.includes('#')
+        ? { recipientPrepId: target }
+        : { recipientId: target }
+      : target;
+  const { data } = await api.post('/dms', payload);
   return data;
 }
 
@@ -48,16 +83,22 @@ export async function getDMMessages(
 }
 
 export async function sendDMMessage(
-  threadId: string, 
-  content: string, 
-  attachments?: { url: string; filename: string; filesize: number; type: 'image' | 'pdf' }[],
-  replyTo?: { messageId: string; senderName: string; content: string }
+  threadId: string,
+  content: string,
+  attachments?: {
+    url: string;
+    filename: string;
+    filesize: number;
+    type: 'image' | 'pdf' | 'audio' | 'voice' | 'video';
+    duration?: number;
+  }[],
+  replyTo?: { messageId: string; senderName: string; content: string },
 ): Promise<DMMessageData> {
-  const { data } = await api.post(`/dms/${threadId}/messages`, { 
-    content, 
+  const { data } = await api.post(`/dms/${threadId}/messages`, {
+    content,
     type: attachments?.length ? 'file' : 'text',
     attachments,
-    replyTo
+    replyTo,
   });
   return data;
 }

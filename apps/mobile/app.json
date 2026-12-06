@@ -1,0 +1,40 @@
+{
+  "expo": {
+    "name": "PrepSync",
+    "slug": "prepsync",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "scheme": "prepsync",
+    "userInterfaceStyle": "dark",
+    "newArchEnabled": true,
+    "backgroundColor": "#0A0B0F",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.prepsync.app",
+      "infoPlist": {
+        "NSCameraUsageDescription": "PrepSync uses your camera for profile photos, community posts, and live study sessions.",
+        "NSMicrophoneUsageDescription": "PrepSync uses your microphone for AI interview voice answers, voice notes, and calls.",
+        "NSPhotoLibraryUsageDescription": "PrepSync accesses your photo and video library to upload study walkthroughs and attachments."
+      }
+    },
+    "android": {
+      "package": "com.prepsync.app",
+      "adaptiveIcon": {
+        "backgroundColor": "#0A0B0F"
+      },
+      "permissions": [
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.MODIFY_AUDIO_SETTINGS",
+        "android.permission.READ_MEDIA_IMAGES",
+        "android.permission.READ_MEDIA_VIDEO"
+      ]
+    },
+    "plugins": [
+      "expo-secure-store",
+      "expo-image-picker",
+      "expo-audio",
+      "expo-document-picker"
+    ]
+  }
+}

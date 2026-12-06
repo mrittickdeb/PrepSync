@@ -761,7 +761,9 @@ export default function DomainGroupsPage() {
                                 }
                               }}
                             >
-                              {isMe ? 'You' : (msg.userId?.name || 'Unknown')}
+                              {isMe
+                                ? 'You'
+                                : `${msg.userId?.name || 'Unknown'}${(msg.userId as any)?.prepId ? ` (${(msg.userId as any).prepId})` : ''}`}
                             </span>
                             <span className="dgp-msg-time flex items-center gap-1">
                               <span>{new Date(msg.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>

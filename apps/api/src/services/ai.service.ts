@@ -307,3 +307,29 @@ export async function generateSummary(
     };
   }
 }
+
+export async function transcribeAudioBuffer(
+  buffer: Buffer,
+  filename = 'voice.m4a',
+  mimeType = 'audio/mp4',
+): Promise<string> {
+  if (!process.env.GROQ_API_KEY) {
+    throw new Error('Speech transcription requires GROQ_API_KEY');
+  }
+
+  for (const model of ['whisper-large-v3-turbo', 'whisper-large-v3']) {
+    try {
+      const audioFile = new File([new Uint8Array(buffer)], filename, { type: mimeType });
+      const result = await groq.audio.transcriptions.create({
+        file: audioFile,
+        model,
+        language: 'en',
+      });
+      if (result?.text) return result.text.trim();
+    } catch (err: any) {
+      console.warn(`[AI] Whisper "${model}" failed: ${err?.message || err}`);
+    }
+  }
+
+  return '';
+}

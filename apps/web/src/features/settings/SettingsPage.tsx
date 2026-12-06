@@ -1,4 +1,5 @@
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect, useCallback } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { PageWrapper } from '@/components/layout';
 import { Avatar, Button } from '@/components/ui';
 import { useToast } from '@/components/ui/Toast';
@@ -6,14 +7,27 @@ import { clsx } from 'clsx';
 import { useAuthStore } from '@/stores/authStore';
 import { useThemeStore } from '@/stores/themeStore';
 import { uploadToCloudinary, validateFile } from '@/services/upload.service';
+import { createDMThread } from '@/services/dm.service';
+import { socialService } from '@/services/social.service';
 import api from '@/services/api';
+
+interface NetworkPeer {
+  _id: string;
+  name: string;
+  prepId?: string;
+  avatarUrl?: string;
+  streak?: number;
+  readinessIndex?: { overall?: number };
+}
 
 type SettingsTab = 'profile' | 'security' | 'preferences';
 
 export default function SettingsPage() {
+  const navigate = useNavigate();
   const user = useAuthStore((s) => s.user);
   const logout = useAuthStore((s) => s.logout);
   const setUser = useAuthStore((s) => s.setUser);
+  const fetchUser = useAuthStore((s) => s.fetchUser);
   const { theme, toggleTheme } = useThemeStore();
   const { toast } = useToast();
   const avatarInputRef = useRef<HTMLInputElement>(null);
@@ -22,9 +36,36 @@ export default function SettingsPage() {
   const [saving, setSaving] = useState(false);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
+  const [followersList, setFollowersList] = useState<NetworkPeer[]>([]);
+  const [followingList, setFollowingList] = useState<NetworkPeer[]>([]);
+  const [networkModal, setNetworkModal] = useState<'followers' | 'following' | null>(null);
+
+  const loadNetwork = useCallback(async () => {
+    try {
+      const { data } = await api.get<{ followers: NetworkPeer[]; following: NetworkPeer[] }>(
+        '/users/me/network',
+      );
+      setFollowersList(data.followers || []);
+      setFollowingList(data.following || []);
+    } catch {
+      // Ignore transient network errors
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchUser().catch(() => {});
+    loadNetwork();
+  }, [fetchUser, loadNetwork]);
 
   // Profile form state
   const [name, setName] = useState(user?.name || '');
+  const [prepId, setPrepId] = useState(user?.prepId || '');
+
+  useEffect(() => {
+    if (!prepId && user?.prepId) {
+      setPrepId(user.prepId);
+    }
+  }, [user?.prepId, prepId]);
   const [avatarUrl, setAvatarUrl] = useState(user?.avatarUrl || '');
   const [bio, setBio] = useState(user?.bio || '');
   const [githubUrl, setGithubUrl] = useState(user?.githubUrl || '');
@@ -123,6 +164,7 @@ export default function SettingsPage() {
     try {
       const { data } = await api.patch('/users/me', {
         name: name.trim(),
+        ...(prepId.trim() ? { prepId: prepId.trim() } : {}),
         avatarUrl: avatarUrl.trim(),
         bio: bio.trim(),
         githubUrl: githubUrl.trim(),
@@ -194,6 +236,19 @@ export default function SettingsPage() {
                 <div className="flex-1 min-w-0">
                   <p className="text-body text-text-primary font-sans font-medium truncate">{name}</p>
                   <p className="text-caption text-text-muted font-sans truncate">{user?.email}</p>
+                  {user?.prepId && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(user.prepId || '');
+                        toast('success', `Copied ${user.prepId}`);
+                      }}
+                      className="mt-1 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-accent/15 border border-accent/30 text-xs font-mono text-accent hover:bg-accent/25 cursor-pointer"
+                      title="Share your PrepSync ID so peers can DM & call you"
+                    >
+                      ID: {user.prepId} 📋
+                    </button>
+                  )}
                   <div className="flex items-center gap-2 mt-2">
                     <button
                       type="button"
@@ -223,6 +278,48 @@ export default function SettingsPage() {
                 </div>
               </div>
 
+              {/* Network & Readiness Strip */}
+              <div className="grid grid-cols-4 gap-2 mb-6 bg-bg-elevated/70 border border-border-subtle rounded-xl p-3 text-center">
+                <button
+                  type="button"
+                  onClick={() => {
+                    loadNetwork();
+                    setNetworkModal('followers');
+                  }}
+                  className="hover:bg-bg-overlay rounded-lg py-1 transition-colors cursor-pointer"
+                >
+                  <p className="text-heading font-mono font-semibold text-text-primary">
+                    {followersList.length || user?.followers?.length || 0}
+                  </p>
+                  <p className="text-[11px] font-sans text-text-muted">Followers</p>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    loadNetwork();
+                    setNetworkModal('following');
+                  }}
+                  className="hover:bg-bg-overlay rounded-lg py-1 transition-colors cursor-pointer"
+                >
+                  <p className="text-heading font-mono font-semibold text-text-primary">
+                    {followingList.length || user?.following?.length || 0}
+                  </p>
+                  <p className="text-[11px] font-sans text-text-muted">Following</p>
+                </button>
+                <div className="py-1">
+                  <p className="text-heading font-mono font-semibold text-accent">
+                    {user?.readinessIndex?.overall ?? 0}
+                  </p>
+                  <p className="text-[11px] font-sans text-text-muted">Readiness</p>
+                </div>
+                <div className="py-1">
+                  <p className="text-heading font-mono font-semibold text-warning">
+                    {user?.streak ?? 0}d
+                  </p>
+                  <p className="text-[11px] font-sans text-text-muted">Streak</p>
+                </div>
+              </div>
+
               <div className="space-y-4">
                 <div>
                   <label className="text-caption text-text-secondary font-sans block mb-1.5">Display Name</label>
@@ -232,6 +329,31 @@ export default function SettingsPage() {
                     maxLength={60}
                     className="w-full bg-bg-elevated border border-border-default rounded-md px-4 py-2.5 text-body font-sans text-text-primary focus:outline-none focus:border-accent"
                   />
+                </div>
+                <div>
+                  <label className="text-caption text-text-secondary font-sans block mb-1.5">
+                    PrepSync ID (Discord-style handle peers search to DM & call you)
+                  </label>
+                  <div className="flex gap-2">
+                    <input
+                      value={prepId}
+                      onChange={(e) => setPrepId(e.target.value.toLowerCase())}
+                      placeholder="username#1234"
+                      className="flex-1 bg-bg-elevated border border-border-default rounded-md px-4 py-2.5 text-body font-mono text-text-primary focus:outline-none focus:border-accent"
+                    />
+                    {user?.prepId && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(user.prepId || '');
+                          toast('success', `Copied ${user.prepId}`);
+                        }}
+                        className="px-3.5 py-2 rounded-md bg-bg-elevated border border-border-default text-caption font-mono text-accent hover:border-accent cursor-pointer"
+                      >
+                        Copy
+                      </button>
+                    )}
+                  </div>
                 </div>
                 <div>
                   <label className="text-caption text-text-secondary font-sans block mb-1.5">
@@ -461,6 +583,115 @@ export default function SettingsPage() {
           )}
         </div>
       </div>
+
+      {/* Followers / Following Modal */}
+      {networkModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setNetworkModal(null)}
+        >
+          <div
+            className="bg-bg-surface border border-border-default rounded-2xl w-full max-w-md overflow-hidden shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-3.5 border-b border-border-subtle flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setNetworkModal('followers')}
+                  className={clsx(
+                    'px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer',
+                    networkModal === 'followers'
+                      ? 'bg-accent/15 text-accent'
+                      : 'text-text-muted hover:text-text-primary',
+                  )}
+                >
+                  Followers ({followersList.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setNetworkModal('following')}
+                  className={clsx(
+                    'px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer',
+                    networkModal === 'following'
+                      ? 'bg-accent/15 text-accent'
+                      : 'text-text-muted hover:text-text-primary',
+                  )}
+                >
+                  Following ({followingList.length})
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => setNetworkModal(null)}
+                className="text-text-muted hover:text-text-primary cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="max-h-80 overflow-y-auto p-3 space-y-2">
+              {(networkModal === 'followers' ? followersList : followingList).length === 0 ? (
+                <p className="text-sm text-text-muted text-center py-8">
+                  {networkModal === 'followers'
+                    ? 'No followers yet.'
+                    : 'Not following anyone yet. Explore the Community Hub!'}
+                </p>
+              ) : (
+                (networkModal === 'followers' ? followersList : followingList).map((peer) => {
+                  const isFollowingPeer = followingList.some((f) => f._id === peer._id);
+                  return (
+                    <div
+                      key={peer._id}
+                      className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-bg-elevated/60 border border-border-subtle"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <Avatar name={peer.name} imageUrl={peer.avatarUrl} size="sm" />
+                        <div className="min-w-0">
+                          <p className="text-sm font-medium text-text-primary truncate">{peer.name}</p>
+                          <p className="text-[11px] font-mono text-accent truncate">
+                            {peer.prepId || `Score ${peer.readinessIndex?.overall ?? 0}`}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              const { threadId } = await createDMThread({ recipientId: peer._id });
+                              setNetworkModal(null);
+                              navigate(`/dms/${threadId}`);
+                            } catch {
+                              toast('error', 'Could not open DM.');
+                            }
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-accent/15 text-accent text-xs font-semibold hover:bg-accent/25 cursor-pointer"
+                        >
+                          DM
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await socialService.followUser(peer._id);
+                              await Promise.all([loadNetwork(), fetchUser()]);
+                            } catch {
+                              toast('error', 'Could not update follow status.');
+                            }
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-bg-surface border border-border-default text-xs text-text-secondary hover:border-accent cursor-pointer"
+                        >
+                          {isFollowingPeer ? 'Following' : 'Follow'}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </PageWrapper>
   );
 }

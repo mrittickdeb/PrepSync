@@ -31,7 +31,7 @@ export async function listGroups(
           createdAt: { $gte: user.createdAt } 
         })
           .sort({ createdAt: -1 })
-          .populate('userId', 'name avatarUrl')
+          .populate('userId', 'name prepId avatarUrl')
           .lean();
 
         const totalMessages = await GroupMessage.countDocuments({ 
@@ -83,7 +83,7 @@ export async function getMessages(
         .sort({ createdAt: -1 })
         .skip((page - 1) * limit)
         .limit(limit)
-        .populate('userId', 'name avatarUrl')
+        .populate('userId', 'name prepId avatarUrl')
         .lean(),
       GroupMessage.countDocuments({ groupId: id, createdAt: { $gte: user.createdAt } }),
     ]);
@@ -148,7 +148,7 @@ export async function sendMessage(
       replyTo,
     });
 
-    const populated = await message.populate('userId', 'name avatarUrl');
+    const populated = await message.populate('userId', 'name prepId avatarUrl');
 
     try {
       const { getIO } = require('../socket/socketHandler');
@@ -223,7 +223,7 @@ export async function createPoll(
       },
     });
 
-    const populated = await message.populate('userId', 'name avatarUrl');
+    const populated = await message.populate('userId', 'name prepId avatarUrl');
     res.status(201).json(populated);
   } catch (error) {
     next(error);

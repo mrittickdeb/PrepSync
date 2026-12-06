@@ -40,4 +40,14 @@ test-results/
 blob-report/
 playwright/.cache/
 
+# Expo
+.expo/
+web-build/
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+*.orig.*
+
 mentorship_docs

@@ -16,8 +16,19 @@ const ICE_SERVERS: RTCConfiguration = {
   iceServers: [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
-    // Add TURN server when available:
-    // { urls: 'turn:your-turn.example.com:3478', username: 'user', credential: 'pass' },
+    ...(import.meta.env.VITE_TURN_URL
+      ? [
+          {
+            urls: import.meta.env.VITE_TURN_URL,
+            ...(import.meta.env.VITE_TURN_USERNAME
+              ? { username: import.meta.env.VITE_TURN_USERNAME }
+              : {}),
+            ...(import.meta.env.VITE_TURN_CREDENTIAL
+              ? { credential: import.meta.env.VITE_TURN_CREDENTIAL }
+              : {}),
+          },
+        ]
+      : []),
   ],
 };
 
@@ -46,6 +57,10 @@ export default function VideoCall({ roomId, displayName }: VideoCallProps) {
   }, [roomId]);
 
   const startMedia = async (): Promise<void> => {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setError('Camera/microphone requires HTTPS or localhost in this browser.');
+      return;
+    }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' },

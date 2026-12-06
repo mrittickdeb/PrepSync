@@ -3,8 +3,8 @@ import mongoose from 'mongoose';
 import { User, Post, Comment, Video, Community } from '../models';
 import { notifyUser } from '../lib/notify';
 
-const AUTHOR_PUBLIC_FIELDS = 'name avatarUrl bio githubUrl linkedinUrl readinessIndex goal targetDomains streak followers following';
-const COMMENT_AUTHOR_FIELDS = 'name avatarUrl readinessIndex streak';
+const AUTHOR_PUBLIC_FIELDS = 'name prepId avatarUrl bio githubUrl linkedinUrl readinessIndex goal targetDomains streak followers following';
+const COMMENT_AUTHOR_FIELDS = 'name prepId avatarUrl readinessIndex streak';
 
 function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -744,6 +744,7 @@ export const getPeerProfile = async (req: Request, res: Response) => {
     return res.status(200).json({
       _id: user._id,
       name: user.name,
+      prepId: user.prepId,
       avatarUrl: user.avatarUrl,
       bio: user.bio,
       githubUrl: user.githubUrl,

@@ -7,6 +7,7 @@ import {
   generateFollowUp,
   generateEvaluation,
   generateSummary,
+  transcribeAudioBuffer,
 } from '../services/ai.service';
 import type { Domain, Difficulty } from '@prepsync/shared';
 
@@ -323,4 +324,36 @@ async function updateReadinessIndex(
   }
 
   await user.save();
+}
+
+// ===== POST /sessions/transcribe — Speech-to-text for mobile mic =====
+export async function transcribeAudio(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    if (!req.user) throw ApiError.unauthorized();
+
+    const { audioBase64, filename = 'voice.m4a', mimeType = 'audio/mp4' } = req.body as {
+      audioBase64?: string;
+      filename?: string;
+      mimeType?: string;
+    };
+
+    if (!audioBase64) {
+      throw ApiError.badRequest('audioBase64 is required');
+    }
+
+    const cleanBase64 = audioBase64.includes(',') ? audioBase64.split(',')[1] : audioBase64;
+    const buffer = Buffer.from(cleanBase64, 'base64');
+    if (buffer.length === 0 || buffer.length > 8 * 1024 * 1024) {
+      throw ApiError.badRequest('Audio clip must be between 1 byte and 8 MB');
+    }
+
+    const text = await transcribeAudioBuffer(buffer, filename, mimeType);
+    res.json({ text });
+  } catch (error) {
+    next(error);
+  }
 }

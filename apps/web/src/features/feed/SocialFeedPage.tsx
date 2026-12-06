@@ -506,7 +506,7 @@ export default function SocialFeedPage() {
                             {sug.name}
                           </p>
                           <p className="text-[10px] text-text-muted font-mono truncate">
-                            {toHandle(sug.name)} · Score {sug.readinessIndex?.overall ?? 0} ·{' '}
+                            {toHandle(sug.name, sug.prepId)} · Score {sug.readinessIndex?.overall ?? 0} ·{' '}
                             {formatCompactCount(sug.followers.length)} followers
                           </p>
                         </div>

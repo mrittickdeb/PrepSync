@@ -4,9 +4,27 @@ import { generateAccessToken, generateRefreshToken } from '../lib/jwt';
 import { hashPassword, comparePassword, hashToken, compareToken } from '../lib/hash';
 import { generateOTP, hashOTP } from '../lib/crypto';
 import { ApiError } from '../middleware/error';
-import { sendVerificationOTP, sendResendVerificationOTP } from '../lib/email';
+import {
+  sendVerificationOTP,
+  sendResendVerificationOTP,
+  sendPasswordResetEmail,
+  sendMagicLinkEmail,
+} from '../lib/email';
 import { env } from '../config/env';
 import { VALIDATION } from '@prepsync/shared';
+
+function isMobileClient(req: Request): boolean {
+  const clientHeader = String(req.headers['x-client-type'] || '').toLowerCase();
+  return clientHeader === 'mobile' || req.body?.clientType === 'mobile';
+}
+
+function extractRefreshToken(req: Request): string | undefined {
+  return (
+    req.cookies?.refreshToken ||
+    req.body?.refreshToken ||
+    (typeof req.headers['x-refresh-token'] === 'string' ? req.headers['x-refresh-token'] : undefined)
+  );
+}
 
 // ===== POST /auth/register =====
 export async function register(
@@ -136,6 +154,7 @@ export async function verifyEmail(
 
     res.json({
       accessToken,
+      ...(isMobileClient(req) ? { refreshToken } : {}),
       user: user.toJSON(),
     });
   } catch (error) {
@@ -267,6 +286,7 @@ export async function login(
 
     res.json({
       accessToken,
+      ...(isMobileClient(req) ? { refreshToken } : {}),
       user: user.toJSON(),
     });
   } catch (error) {
@@ -281,7 +301,7 @@ export async function refresh(
   next: NextFunction,
 ): Promise<void> {
   try {
-    const oldRefreshToken = req.cookies?.refreshToken;
+    const oldRefreshToken = extractRefreshToken(req);
     if (!oldRefreshToken) {
       throw ApiError.unauthorized('No refresh token', 'NO_REFRESH_TOKEN');
     }
@@ -372,7 +392,10 @@ export async function refresh(
       path: '/',
     });
 
-    res.json({ accessToken });
+    res.json({
+      accessToken,
+      ...(isMobileClient(req) || Boolean(req.body?.refreshToken) ? { refreshToken: newRefreshToken } : {}),
+    });
   } catch (error) {
     next(error);
   }
@@ -385,7 +408,7 @@ export async function logout(
   next: NextFunction,
 ): Promise<void> {
   try {
-    const refreshToken = req.cookies?.refreshToken;
+    const refreshToken = extractRefreshToken(req);
 
     // Clear cookie immediately with matching attributes
     res.clearCookie('refreshToken', {
@@ -453,7 +476,8 @@ export async function forgotPassword(
     });
 
     const resetLink = `${env.CLIENT_URL}/reset-password?token=${rawToken}&uid=${user._id}`;
-    console.log(`[Auth] Reset link for ${email}: ${resetLink}`); // Dev only
+    console.log(`[Auth] Reset link for ${email}: ${resetLink}`); // Dev fallback
+    await sendPasswordResetEmail(user.email, resetLink);
   } catch (error) {
     next(error);
   }
@@ -542,7 +566,8 @@ export async function sendMagicLink(
     });
 
     const magicLink = `${env.CLIENT_URL}/auth/magic?token=${rawToken}&uid=${user._id}`;
-    console.log(`[Auth] Magic link for ${email}: ${magicLink}`); // Dev only
+    console.log(`[Auth] Magic link for ${email}: ${magicLink}`); // Dev fallback
+    await sendMagicLinkEmail(user.email, magicLink);
   } catch (error) {
     next(error);
   }
@@ -679,6 +704,25 @@ export async function googleCallback(
       maxAge: 7 * 24 * 60 * 60 * 1000,
       path: '/',
     });
+
+    // Redirect mobile clients back into the Expo/deep-link session with tokens
+    const rawState = typeof req.query.state === 'string' ? req.query.state : '';
+    if (rawState) {
+      try {
+        const decoded = JSON.parse(Buffer.from(rawState, 'base64url').toString('utf8')) as {
+          mobileRedirect?: string;
+        };
+        if (decoded.mobileRedirect && /^(exp|prepsync):\/\//i.test(decoded.mobileRedirect)) {
+          const sep = decoded.mobileRedirect.includes('?') ? '&' : '?';
+          res.redirect(
+            `${decoded.mobileRedirect}${sep}accessToken=${encodeURIComponent(accessToken)}&refreshToken=${encodeURIComponent(refreshToken)}`,
+          );
+          return;
+        }
+      } catch {
+        // Fall through to web callback on invalid state
+      }
+    }
 
     // Redirect to frontend callback page
     res.redirect(`${env.CLIENT_URL}/auth/callback?token=${accessToken}`);

@@ -3,6 +3,7 @@ import api from './api';
 export interface Author {
   _id: string;
   name: string;
+  prepId?: string;
   avatarUrl?: string;
   goal?: string;
   targetDomains?: string[];
@@ -74,6 +75,7 @@ export interface CommentInfo {
 export interface SuggestionInfo {
   _id: string;
   name: string;
+  prepId?: string;
   avatarUrl?: string;
   goal?: string;
   targetDomains?: string[];
@@ -88,6 +90,7 @@ export interface SuggestionInfo {
 export interface PeerProfileInfo {
   _id: string;
   name: string;
+  prepId?: string;
   avatarUrl?: string;
   bio?: string;
   githubUrl?: string;

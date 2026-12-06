@@ -37,6 +37,10 @@ export async function requireAuth(
       throw ApiError.forbidden('Email not verified', 'EMAIL_NOT_VERIFIED');
     }
 
+    if (!user.prepId) {
+      await user.save();
+    }
+
     req.user = user;
     next();
   } catch (error: unknown) {

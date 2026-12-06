@@ -19,9 +19,12 @@ const DashboardPage = lazy(() => import('@/features/dashboard/DashboardPage'));
 const AIRoomPage = lazy(() => import('@/features/ai-room/AIRoomPage'));
 const EvaluationReportPage = lazy(() => import('@/features/ai-room/EvaluationReportPage'));
 const PeerRoomPage = lazy(() => import('@/features/peer-room/PeerRoomPage'));
+const PeerRoomCallPage = lazy(() => import('@/features/peer-room/PeerRoomCallPage'));
 const JoinRoomPage = lazy(() => import('@/features/peer-room/JoinRoomPage'));
 const DomainGroupsPage = lazy(() => import('@/features/groups/DomainGroupsPage'));
+const GroupCallPage = lazy(() => import('@/features/groups/GroupCallPage'));
 const DMsPage = lazy(() => import('@/features/dms/DMsPage'));
+const DMCallPage = lazy(() => import('@/features/dms/DMCallPage'));
 const SessionHistoryPage = lazy(() => import('@/features/history/SessionHistoryPage'));
 const SettingsPage = lazy(() => import('@/features/settings/SettingsPage'));
 
@@ -161,6 +164,10 @@ export default function App() {
               </AuthGuard>
             }
           />
+          <Route path="/dm-call/:threadId" element={<DMCallPage />} />
+          <Route path="/group-call/:groupId" element={<GroupCallPage />} />
+          <Route path="/stream-view/:streamId" element={<LiveStreamViewPage />} />
+          <Route path="/peer-room-call/:inviteCode" element={<PeerRoomCallPage />} />
 
           {/* Catch-all */}
           <Route path="*" element={<Navigate to="/" replace />} />

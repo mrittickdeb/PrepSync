@@ -1,70 +1,97 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { Button, Avatar } from '@/components/ui';
 import { useToast } from '@/components/ui/Toast';
 import { clsx } from 'clsx';
 import {
   listDMThreads,
   createDMThread,
+  searchPeers,
   getDMMessages,
   sendDMMessage,
   type DMThreadData,
   type DMMessageData,
+  type PeerSearchResult,
 } from '@/services/dm.service';
 import { createRoom } from '@/services/room.service';
 import { uploadFile, formatFileSize, getFileDownloadUrl } from '@/services/upload.service';
-import { socialService, type SuggestionInfo } from '@/services/social.service';
 import { useAuthStore } from '@/stores/authStore';
 import { connectSocket } from '@/services/socket';
+import DMCallModal from './DMCallModal';
 
-function NewDMButton({ onThreadCreated }: { onThreadCreated: (threadId: string) => void }) {
+function NewDMButton({
+  myPrepId,
+  onThreadCreated,
+}: {
+  myPrepId?: string;
+  onThreadCreated: (threadId: string) => void;
+}) {
   const { toast } = useToast();
   const [open, setOpen] = useState(false);
-  const [suggestions, setSuggestions] = useState<SuggestionInfo[]>([]);
+  const [peers, setPeers] = useState<PeerSearchResult[]>([]);
   const [loading, setLoading] = useState(false);
   const [query, setQuery] = useState('');
-  const [startingId, setStartingId] = useState<string | null>(null);
+  const [startingKey, setStartingKey] = useState<string | null>(null);
 
-  const handleOpen = async () => {
+  useEffect(() => {
+    searchPeers('')
+      .then((data) => setPeers(data))
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    const trimmed = query.trim();
+    const run = async () => {
+      if (trimmed.length > 0) {
+        setLoading(true);
+      }
+      try {
+        const data = await searchPeers(trimmed);
+        if (!cancelled) setPeers(data);
+      } catch {
+        if (!cancelled) toast('error', 'Failed to search peers.');
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+    const t = setTimeout(run, trimmed ? 220 : 0);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+  }, [open, query, toast]);
+
+  const handleOpen = () => {
+    setQuery('');
     setOpen(true);
-    if (suggestions.length > 0) return;
-    setLoading(true);
-    try {
-      const data = await socialService.getFollowSuggestions();
-      setSuggestions(data);
-    } catch {
-      toast('error', 'Failed to load suggested peers.');
-    } finally {
-      setLoading(false);
-    }
   };
 
-  const handleStart = async (userId: string) => {
-    if (startingId) return;
-    setStartingId(userId);
+  const handleStart = async (target: { recipientId?: string; recipientPrepId?: string }) => {
+    const key = target.recipientId || target.recipientPrepId || '';
+    if (!key || startingKey) return;
+    setStartingKey(key);
     try {
-      const thread = await createDMThread(userId);
+      const thread = await createDMThread(target);
       setOpen(false);
+      setQuery('');
       onThreadCreated(thread.threadId);
-    } catch {
-      toast('error', 'Failed to start conversation.');
+    } catch (err: any) {
+      toast('error', err?.response?.data?.message || 'No user found with that PrepSync ID.');
     } finally {
-      setStartingId(null);
+      setStartingKey(null);
     }
   };
 
-  const filtered = suggestions.filter(
-    (s) =>
-      s.name.toLowerCase().includes(query.toLowerCase()) ||
-      (s.goal && s.goal.toLowerCase().includes(query.toLowerCase())),
-  );
+  const hasExactTagQuery = /^@?[a-z0-9_]{3,20}#\d{4,5}$/i.test(query.trim());
 
   return (
     <>
       <button
         onClick={handleOpen}
         className="px-2.5 py-1 rounded-md text-xs font-medium bg-accent/15 text-accent hover:bg-accent/25 transition-colors cursor-pointer"
-        title="Start a new conversation"
+        title="Find peers by PrepSync ID (e.g. alex#4821)"
       >
         + New
       </button>
@@ -78,10 +105,17 @@ function NewDMButton({ onThreadCreated }: { onThreadCreated: (threadId: string) 
             className="ps-card w-full max-w-md rounded-2xl p-5 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="text-heading font-sans font-semibold text-text-primary">
-                New Direct Message
-              </h3>
+            <div className="flex items-center justify-between mb-3">
+              <div>
+                <h3 className="text-heading font-sans font-semibold text-text-primary">
+                  Find Peer & Start DM
+                </h3>
+                {myPrepId && (
+                  <p className="text-[11px] font-mono text-accent mt-0.5">
+                    Your ID: {myPrepId}
+                  </p>
+                )}
+              </div>
               <button
                 onClick={() => setOpen(false)}
                 className="p-1 text-text-muted hover:text-text-primary cursor-pointer"
@@ -94,30 +128,46 @@ function NewDMButton({ onThreadCreated }: { onThreadCreated: (threadId: string) 
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search peers by name or goal..."
+              placeholder="Search Discord-style ID (alex#4821), name, or email..."
               className="w-full bg-bg-elevated border border-border-default rounded-lg px-3.5 py-2 text-sm text-text-primary placeholder:text-text-muted focus:outline-none focus:border-accent mb-3"
               autoFocus
             />
-            <div className="max-h-72 overflow-y-auto space-y-1.5">
+
+            {hasExactTagQuery && (
+              <button
+                type="button"
+                onClick={() => handleStart({ recipientPrepId: query.trim() })}
+                disabled={!!startingKey}
+                className="w-full mb-3 py-2 px-3 rounded-xl bg-accent/15 border border-accent/40 text-accent text-xs font-mono font-semibold hover:bg-accent/25 cursor-pointer flex items-center justify-between"
+              >
+                <span>Connect directly to {query.trim()}</span>
+                <span>{startingKey ? 'Opening...' : 'Message →'}</span>
+              </button>
+            )}
+
+            <div className="min-h-[260px] max-h-72 overflow-y-auto space-y-1.5">
               {loading ? (
-                <p className="text-sm text-text-muted text-center py-6">Loading peers...</p>
-              ) : filtered.length === 0 ? (
+                <p className="text-sm text-text-muted text-center py-6">Searching peers...</p>
+              ) : peers.length === 0 ? (
                 <p className="text-sm text-text-muted text-center py-6">
-                  No peers found. Follow peers in the Community Hub to message them quickly.
+                  No matching peers found. Ask your peer for their PrepSync ID (e.g. alex#4821).
                 </p>
               ) : (
-                filtered.map((peer) => (
+                peers.map((peer) => (
                   <button
                     key={peer._id}
-                    onClick={() => handleStart(peer._id)}
-                    disabled={startingId === peer._id}
+                    onClick={() => handleStart({ recipientId: peer._id })}
+                    disabled={startingKey === peer._id}
                     className="w-full flex items-center justify-between gap-3 p-2.5 rounded-xl hover:bg-bg-elevated transition-colors text-left cursor-pointer disabled:opacity-60"
                   >
                     <div className="flex items-center gap-3 min-w-0">
                       <Avatar imageUrl={peer.avatarUrl} name={peer.name} size="sm" />
                       <div className="min-w-0">
                         <p className="text-sm font-medium text-text-primary truncate">
-                          {peer.name}
+                          {peer.name}{' '}
+                          {peer.prepId && (
+                            <span className="text-xs font-mono text-accent">{peer.prepId}</span>
+                          )}
                         </p>
                         <p className="text-xs text-text-muted truncate">
                           {peer.goal ? `${peer.goal} · ` : ''}Readiness {peer.readinessIndex?.overall ?? 0}
@@ -125,7 +175,7 @@ function NewDMButton({ onThreadCreated }: { onThreadCreated: (threadId: string) 
                       </div>
                     </div>
                     <span className="text-xs text-accent font-medium shrink-0">
-                      {startingId === peer._id ? 'Opening...' : 'Message'}
+                      {startingKey === peer._id ? 'Opening...' : 'Message'}
                     </span>
                   </button>
                 ))
@@ -140,10 +190,15 @@ function NewDMButton({ onThreadCreated }: { onThreadCreated: (threadId: string) 
 
 export default function DMsPage() {
   const { threadId: activeThreadId } = useParams<{ threadId?: string }>();
+  const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const user = useAuthStore((s) => s.user);
+  const { toast } = useToast();
 
   const [threads, setThreads] = useState<DMThreadData[]>([]);
+  const [threadSearch, setThreadSearch] = useState('');
+  const [sidebarPeers, setSidebarPeers] = useState<PeerSearchResult[]>([]);
+  const [searchingSidebarPeers, setSearchingSidebarPeers] = useState(false);
   const [messages, setMessages] = useState<DMMessageData[]>([]);
   const [loadingThreads, setLoadingThreads] = useState(true);
   const [loadingMessages, setLoadingMessages] = useState(false);
@@ -154,6 +209,11 @@ export default function DMsPage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
   const [replyingTo, setReplyingTo] = useState<{ messageId: string; senderName: string; content: string } | null>(null);
+  const [activeCall, setActiveCall] = useState<{
+    mode: 'audio' | 'video';
+    isCaller: boolean;
+    callId: string;
+  } | null>(null);
 
   const [isMobile, setIsMobile] = useState(window.innerWidth < 768);
   const [threadsPanelOpen, setThreadsPanelOpen] = useState(window.innerWidth >= 768 || !activeThreadId);
@@ -348,9 +408,71 @@ export default function DMsPage() {
     }
   };
 
+  useEffect(() => {
+    const q = threadSearch.trim();
+    if (!q) {
+      setSidebarPeers([]);
+      setSearchingSidebarPeers(false);
+      return;
+    }
+    let cancelled = false;
+    setSearchingSidebarPeers(true);
+    const t = setTimeout(async () => {
+      try {
+        const res = await searchPeers(q);
+        if (!cancelled) setSidebarPeers(res);
+      } catch {
+        if (!cancelled) setSidebarPeers([]);
+      } finally {
+        if (!cancelled) setSearchingSidebarPeers(false);
+      }
+    }, 220);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+  }, [threadSearch]);
+
   const activeThread = threads.find((t) => t.threadId === activeThreadId);
 
-  const { toast } = useToast();
+  useEffect(() => {
+    if (searchParams.get('call') === '1' && activeThreadId) {
+      const mode = searchParams.get('mode') === 'audio' ? 'audio' : 'video';
+      const callId = searchParams.get('callId') || `call-${Date.now()}`;
+      setActiveCall({
+        mode,
+        isCaller: searchParams.get('role') !== 'callee',
+        callId,
+      });
+      setSearchParams({}, { replace: true });
+    }
+  }, [activeThreadId, searchParams, setSearchParams]);
+
+  const handleStartCall = async (mode: 'audio' | 'video') => {
+    if (!activeThreadId || !activeThread?.partner || !user?._id) return;
+    const callId = `dmcall-${Date.now()}`;
+    connectSocket().emit('dm:call-invite', {
+      threadId: activeThreadId,
+      targetUserId: activeThread.partner._id,
+      callId,
+      mode,
+      caller: {
+        _id: user._id,
+        name: user.name,
+        prepId: user.prepId,
+        avatarUrl: user.avatarUrl,
+      },
+    });
+    setActiveCall({ mode, isCaller: true, callId });
+    try {
+      await sendDMMessage(
+        activeThreadId,
+        mode === 'video' ? '📹 Started a DM video chat' : '📞 Started a DM audio call',
+      );
+    } catch {
+      // Ignore call log message failure
+    }
+  };
 
   const handleStartPeerRoom = async () => {
     if (!activeThreadId || creatingRoom) return;
@@ -426,69 +548,165 @@ export default function DMsPage() {
         isMobile ? "absolute inset-y-0 left-0 w-[280px]" : "w-[300px]",
         isMobile && !threadsPanelOpen && "-translate-x-full"
       )}>
-        <div className="p-4 border-b border-border-subtle flex items-center justify-between gap-2">
-          <h2 className="text-heading text-text-primary font-sans font-semibold">Messages</h2>
-          <div className="flex items-center gap-2">
-            <NewDMButton onThreadCreated={(id) => navigate(`/dms/${id}`)} />
-            {isMobile && (
-              <button onClick={() => setThreadsPanelOpen(false)} className="p-1 text-text-muted hover:text-text-primary">
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <line x1="18" y1="6" x2="6" y2="18" />
-                  <line x1="6" y1="6" x2="18" y2="18" />
-                </svg>
-              </button>
-            )}
+        <div className="p-4 border-b border-border-subtle flex flex-col gap-2">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-heading text-text-primary font-sans font-semibold">Messages</h2>
+            <div className="flex items-center gap-2">
+              <NewDMButton
+                myPrepId={user?.prepId}
+                onThreadCreated={(id) => {
+                  if (isMobile) setThreadsPanelOpen(false);
+                  fetchThreadsSilently();
+                  navigate(`/dms/${id}`);
+                }}
+              />
+              {isMobile && (
+                <button onClick={() => setThreadsPanelOpen(false)} className="p-1 text-text-muted hover:text-text-primary">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <line x1="18" y1="6" x2="6" y2="18" />
+                    <line x1="6" y1="6" x2="18" y2="18" />
+                  </svg>
+                </button>
+              )}
+            </div>
           </div>
+          {user?.prepId && (
+            <button
+              type="button"
+              onClick={() => {
+                navigator.clipboard?.writeText(user.prepId || '');
+                toast('success', `Copied your ID: ${user.prepId}`);
+              }}
+              className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-bg-elevated border border-border-subtle hover:border-accent/50 text-left cursor-pointer"
+              title="Share this Discord-style ID so peers can find and DM you"
+            >
+              <span className="text-[11px] font-mono text-accent truncate">ID: {user.prepId}</span>
+              <span className="text-[10px] font-sans text-text-muted">Copy</span>
+            </button>
+          )}
+          <input
+            type="text"
+            value={threadSearch}
+            onChange={(e) => setThreadSearch(e.target.value)}
+            placeholder="Search DMs or ID (name#1234)..."
+            className="w-full bg-bg-base border border-border-subtle rounded-lg px-3 py-1.5 text-xs text-text-primary placeholder:text-text-muted focus:outline-none focus:border-accent"
+          />
         </div>
         <div className="flex-1 overflow-y-auto">
           {loadingThreads ? (
             <div className="p-4 text-center">
               <div className="w-5 h-5 border-2 border-accent border-t-transparent rounded-full animate-spin mx-auto" />
             </div>
-          ) : threads.length === 0 ? (
-            <div className="p-6 text-center">
-              <p className="text-body text-text-muted font-sans">No conversations yet</p>
-              <p className="text-caption text-text-muted font-sans mt-1">
-                Start a conversation from someone's profile
-              </p>
-            </div>
-          ) : (
-            threads.map((thread) => (
-              <button
-                key={thread.threadId}
-                onClick={() => {
-                  if (isMobile) setThreadsPanelOpen(false);
-                  navigate(`/dms/${thread.threadId}`);
-                }}
-                className={clsx(
-                  'w-full flex items-center gap-3 px-4 py-3 transition-colors text-left relative',
-                  activeThreadId === thread.threadId
-                    ? 'bg-bg-overlay'
-                    : 'hover:bg-bg-overlay/50',
+          ) : (() => {
+            const q = threadSearch.trim().toLowerCase();
+            const visibleThreads = q
+              ? threads.filter(
+                  (t) =>
+                    (t.partner?.name || '').toLowerCase().includes(q) ||
+                    (t.partner?.prepId || '').toLowerCase().includes(q),
+                )
+              : threads;
+
+            return (
+              <>
+                {visibleThreads.length === 0 && !q ? (
+                  <div className="p-6 text-center">
+                    <p className="text-body text-text-muted font-sans">No conversations yet</p>
+                    <p className="text-caption text-text-muted font-sans mt-1">
+                      Search a PrepSync ID above or click + New
+                    </p>
+                  </div>
+                ) : (
+                  visibleThreads.map((thread) => (
+                    <button
+                      key={thread.threadId}
+                      onClick={() => {
+                        if (isMobile) setThreadsPanelOpen(false);
+                        navigate(`/dms/${thread.threadId}`);
+                      }}
+                      className={clsx(
+                        'w-full flex items-center gap-3 px-4 py-3 transition-colors text-left relative',
+                        activeThreadId === thread.threadId
+                          ? 'bg-bg-overlay'
+                          : 'hover:bg-bg-overlay/50',
+                      )}
+                    >
+                      {activeThreadId === thread.threadId && (
+                        <span className="absolute left-0 top-1/2 -translate-y-1/2 w-[3px] h-8 bg-accent rounded-r-sm" />
+                      )}
+                      <div className="w-10 h-10 rounded-full bg-accent/10 flex items-center justify-center shrink-0">
+                        <span className="text-sm text-accent font-medium">
+                          {thread.partner?.name?.charAt(0)?.toUpperCase() || '?'}
+                        </span>
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-body text-text-primary font-sans truncate">
+                          {thread.partner?.name || 'Unknown'}
+                        </p>
+                        {thread.partner?.prepId && (
+                          <p className="text-[11px] font-mono text-accent break-all">
+                            {thread.partner.prepId}
+                          </p>
+                        )}
+                        <p className="text-caption text-text-muted font-sans truncate">
+                          {thread.lastMessagePreview || 'No messages yet'}
+                        </p>
+                      </div>
+                      <span className="text-[10px] text-text-muted font-sans shrink-0">
+                        {new Date(thread.lastMessageAt).toLocaleDateString([], { month: 'short', day: 'numeric' })}
+                      </span>
+                    </button>
+                  ))
                 )}
-              >
-                {activeThreadId === thread.threadId && (
-                  <span className="absolute left-0 top-1/2 -translate-y-1/2 w-[3px] h-8 bg-accent rounded-r-sm" />
+
+                {q && (
+                  <div className="border-t border-border-subtle mt-2 pt-2">
+                    <p className="px-4 py-1 text-[10px] font-mono uppercase tracking-wider text-text-muted">
+                      Find Peers on PrepSync
+                    </p>
+                    {searchingSidebarPeers ? (
+                      <p className="px-4 py-3 text-xs text-text-muted">Searching...</p>
+                    ) : sidebarPeers.length === 0 ? (
+                      <p className="px-4 py-3 text-xs text-text-muted">
+                        No peers found matching "{threadSearch.trim()}"
+                      </p>
+                    ) : (
+                      sidebarPeers.map((peer) => (
+                        <button
+                          key={peer._id}
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              const res = await createDMThread({ recipientId: peer._id });
+                              setThreadSearch('');
+                              fetchThreadsSilently();
+                              if (isMobile) setThreadsPanelOpen(false);
+                              navigate(`/dms/${res.threadId}`);
+                            } catch {
+                              toast('error', 'Failed to open conversation.');
+                            }
+                          }}
+                          className="w-full flex items-center justify-between gap-2 px-4 py-2.5 hover:bg-bg-overlay/60 text-left cursor-pointer"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-sm text-text-primary font-medium truncate">
+                              {peer.name}
+                            </p>
+                            {peer.prepId && (
+                              <p className="text-[11px] font-mono text-accent truncate">
+                                {peer.prepId}
+                              </p>
+                            )}
+                          </div>
+                          <span className="text-xs text-accent font-medium shrink-0">Message</span>
+                        </button>
+                      ))
+                    )}
+                  </div>
                 )}
-                <div className="w-10 h-10 rounded-full bg-accent/10 flex items-center justify-center shrink-0">
-                  <span className="text-sm text-accent font-medium">
-                    {thread.partner?.name?.charAt(0)?.toUpperCase() || '?'}
-                  </span>
-                </div>
-                <div className="flex-1 min-w-0">
-                  <p className="text-body text-text-primary font-sans truncate">
-                    {thread.partner?.name || 'Unknown'}
-                  </p>
-                  <p className="text-caption text-text-muted font-sans truncate">
-                    {thread.lastMessagePreview || 'No messages yet'}
-                  </p>
-                </div>
-                <span className="text-[10px] text-text-muted font-sans shrink-0">
-                  {new Date(thread.lastMessageAt).toLocaleDateString([], { month: 'short', day: 'numeric' })}
-                </span>
-              </button>
-            ))
-          )}
+              </>
+            );
+          })()}
         </div>
       </div>
 
@@ -523,13 +741,38 @@ export default function DMsPage() {
                     {activeThread?.partner?.name?.charAt(0)?.toUpperCase() || '?'}
                   </span>
                 </div>
-                <p className="text-body text-text-primary font-sans font-medium">
-                  {activeThread?.partner?.name || 'Unknown'}
-                </p>
+                <div className="min-w-0">
+                  <p className="text-body text-text-primary font-sans font-medium truncate">
+                    {activeThread?.partner?.name || 'Unknown'}
+                  </p>
+                  {activeThread?.partner?.prepId && (
+                    <p className="text-[11px] font-mono text-accent truncate">
+                      {activeThread.partner.prepId}
+                    </p>
+                  )}
+                </div>
               </div>
-              <Button size="sm" variant="secondary" onClick={handleStartPeerRoom} isLoading={creatingRoom}>
-                Start Peer Room
-              </Button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleStartCall('audio')}
+                  className="px-2.5 py-1.5 rounded-lg bg-bg-elevated border border-border-default hover:border-accent text-xs font-medium text-text-primary cursor-pointer"
+                  title="Start Audio Call"
+                >
+                  📞 Audio
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleStartCall('video')}
+                  className="px-2.5 py-1.5 rounded-lg bg-accent/15 border border-accent/40 hover:bg-accent/25 text-xs font-medium text-accent cursor-pointer"
+                  title="Start Video Chat"
+                >
+                  📹 Video
+                </button>
+                <Button size="sm" variant="secondary" onClick={handleStartPeerRoom} isLoading={creatingRoom}>
+                  Peer Room
+                </Button>
+              </div>
             </div>
 
             {/* Messages */}
@@ -597,6 +840,13 @@ export default function DMsPage() {
                           {msg.attachments && msg.attachments.length > 0 && (
                             <div className="mt-2 flex flex-col gap-2">
                               {msg.attachments.map((att, idx) => {
+                                if (att.type === 'voice' || att.type === 'audio') {
+                                  return (
+                                    <div key={idx} className="mt-1">
+                                      <audio controls src={att.url} className="max-w-[260px] h-9" />
+                                    </div>
+                                  );
+                                }
                                 const isImage = att.type === 'image';
                                 return isImage ? (
                                   <div 
@@ -709,6 +959,25 @@ export default function DMsPage() {
           <img src={lightboxUrl} alt="Full size" />
           <button className="dgp-lightbox-close">✕</button>
         </div>
+      )}
+
+      {/* ── Live WebRTC DM Audio / Video Call ── */}
+      {activeCall && activeThreadId && user?._id && (
+        <DMCallModal
+          threadId={activeThreadId}
+          partnerId={activeThread?.partner?._id}
+          partnerName={activeThread?.partner?.name || 'Peer'}
+          partnerPrepId={activeThread?.partner?.prepId}
+          partnerAvatar={activeThread?.partner?.avatarUrl}
+          mode={activeCall.mode}
+          isCaller={activeCall.isCaller}
+          callId={activeCall.callId}
+          currentUserId={user._id}
+          onClose={(reason) => {
+            setActiveCall(null);
+            if (reason) toast('warning', reason);
+          }}
+        />
       )}
     </div>
   );

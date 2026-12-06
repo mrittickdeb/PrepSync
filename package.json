@@ -6,10 +6,11 @@
     "dev": "pnpm --parallel --filter web --filter api dev",
     "dev:web": "pnpm --filter web dev",
     "dev:api": "pnpm --filter api dev",
+    "dev:mobile": "pnpm --filter @prepsync/mobile start",
     "build": "pnpm --filter shared build && pnpm --parallel --filter web --filter api build",
     "build:web": "pnpm --filter web build",
     "build:api": "pnpm --filter shared build && pnpm --filter api build",
-    "lint": "pnpm --parallel --filter web --filter api lint",
+    "lint": "pnpm --parallel --filter web --filter api --filter @prepsync/mobile lint",
     "test": "pnpm --filter api test",
     "test:e2e": "playwright test",
     "clean": "pnpm --parallel -r exec rm -rf node_modules dist"

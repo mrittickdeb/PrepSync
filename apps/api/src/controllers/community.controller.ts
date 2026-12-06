@@ -102,8 +102,8 @@ export const getCommunityDetails = async (req: Request, res: Response) => {
   try {
     const { communityId } = req.params;
     const community = await Community.findById(communityId)
-      .populate('creator', 'name avatarUrl readinessIndex')
-      .populate('members', 'name avatarUrl readinessIndex streak goal targetDomains');
+      .populate('creator', 'name prepId avatarUrl readinessIndex')
+      .populate('members', 'name prepId avatarUrl readinessIndex streak goal targetDomains');
 
     if (!community) {
       return res.status(404).json({ message: 'Community not found' });

@@ -3,7 +3,7 @@ import mongoose from 'mongoose';
 import { Video, Comment, User } from '../models';
 import { notifyUser } from '../lib/notify';
 
-const AUTHOR_VIDEO_FIELDS = 'name avatarUrl readinessIndex streak followers';
+const AUTHOR_VIDEO_FIELDS = 'name prepId avatarUrl readinessIndex streak followers';
 
 function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

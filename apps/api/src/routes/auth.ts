@@ -51,8 +51,21 @@ router.post('/auth/reset-password', resetPassword);
 router.post('/auth/magic-link', sendMagicLink);
 router.get('/auth/magic', verifyMagicLink);
 
+function isAllowedMobileRedirect(uri: string): boolean {
+  return /^(exp|prepsync):\/\//i.test(uri);
+}
+
 // Google OAuth
-router.get('/auth/google', requireGoogleOAuth, passport.authenticate('google', { scope: ['profile', 'email'] }));
+router.get('/auth/google', requireGoogleOAuth, (req: Request, res: Response, next: NextFunction) => {
+  const rawRedirect = typeof req.query.redirect_uri === 'string' ? req.query.redirect_uri : '';
+  const state = isAllowedMobileRedirect(rawRedirect)
+    ? Buffer.from(JSON.stringify({ mobileRedirect: rawRedirect }), 'utf8').toString('base64url')
+    : undefined;
+  passport.authenticate('google', {
+    scope: ['profile', 'email'],
+    ...(state ? { state } : {}),
+  })(req, res, next);
+});
 router.get('/auth/google/callback', requireGoogleOAuth, passport.authenticate('google', { session: false }), googleCallback);
 
 // Onboarding (requires auth)

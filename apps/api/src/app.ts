@@ -5,6 +5,7 @@ import morgan from 'morgan';
 import cookieParser from 'cookie-parser';
 import compression from 'compression';
 import { env } from './config/env';
+import { corsOriginChecker } from './config/cors';
 import { errorHandler, notFoundHandler } from './middleware/error';
 import healthRoutes from './routes/health';
 import authRoutes from './routes/auth';
@@ -35,16 +36,12 @@ app.use(compression());
 // Security middleware
 app.use(helmet());
 
-// CORS (Tolerant of trailing slashes in env var)
-const allowedOrigin = env.CLIENT_URL.endsWith('/') 
-  ? env.CLIENT_URL.slice(0, -1) 
-  : env.CLIENT_URL;
-
+// CORS (Web + native mobile/Expo requests)
 app.use(
   cors({
-    origin: [allowedOrigin, allowedOrigin + '/'],
+    origin: corsOriginChecker,
     credentials: true,
-  })
+  }),
 );
 
 // Logging

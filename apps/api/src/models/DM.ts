@@ -3,10 +3,16 @@ import mongoose, { Schema, Document, Model } from 'mongoose';
 // ===== Subdocument Interfaces =====
 
 interface AttachmentDoc {
-  type: 'image' | 'pdf';
+  type: 'image' | 'pdf' | 'audio' | 'voice' | 'video';
   url: string;
   filename: string;
   filesize: number;
+  duration?: number;
+}
+
+interface ReactionDoc {
+  emoji: string;
+  users: mongoose.Types.ObjectId[];
 }
 
 // ===== DMThread Interface =====
@@ -25,8 +31,9 @@ export interface IDMMessage extends Document {
   threadId: mongoose.Types.ObjectId;
   senderId: mongoose.Types.ObjectId;
   content?: string;
-  type: 'text' | 'file' | 'system';
+  type: 'text' | 'file' | 'voice' | 'system';
   attachments?: AttachmentDoc[];
+  reactions?: ReactionDoc[];
   readBy: mongoose.Types.ObjectId[];
   replyTo?: {
     messageId: mongoose.Types.ObjectId;
@@ -40,10 +47,23 @@ export interface IDMMessage extends Document {
 
 const attachmentSchema = new Schema<AttachmentDoc>(
   {
-    type: { type: String, required: true, enum: ['image', 'pdf'] },
+    type: {
+      type: String,
+      required: true,
+      enum: ['image', 'pdf', 'audio', 'voice', 'video'],
+    },
     url: { type: String, required: true },
     filename: { type: String, required: true },
     filesize: { type: Number, required: true },
+    duration: { type: Number },
+  },
+  { _id: false },
+);
+
+const reactionSchema = new Schema<ReactionDoc>(
+  {
+    emoji: { type: String, required: true },
+    users: [{ type: Schema.Types.ObjectId, ref: 'User' }],
   },
   { _id: false },
 );
@@ -68,8 +88,14 @@ const dmMessageSchema = new Schema<IDMMessage>(
     threadId: { type: Schema.Types.ObjectId, ref: 'DMThread', required: true, index: true },
     senderId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
     content: { type: String },
-    type: { type: String, required: true, enum: ['text', 'file', 'system'], default: 'text' },
+    type: {
+      type: String,
+      required: true,
+      enum: ['text', 'file', 'voice', 'system'],
+      default: 'text',
+    },
     attachments: [attachmentSchema],
+    reactions: [reactionSchema],
     readBy: [{ type: Schema.Types.ObjectId, ref: 'User' }],
     replyTo: {
       messageId: { type: Schema.Types.ObjectId, ref: 'DMMessage' },

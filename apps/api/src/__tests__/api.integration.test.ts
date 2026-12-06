@@ -168,5 +168,66 @@ describe('PrepSync API Integration', () => {
       .set('Authorization', `Bearer ${accessToken}`);
     expect(listDmRes.status).toBe(200);
     expect(Array.isArray(listDmRes.body.threads)).toBe(true);
+    expect(listDmRes.body.threads[0]?.partner?.prepId).toMatch(/^peer_user#\d{4}$/);
+
+    // Search peer by Discord-style prepId and start DM via recipientPrepId
+    const searchRes = await request(app)
+      .get('/users/search')
+      .query({ q: peer.prepId })
+      .set('Authorization', `Bearer ${accessToken}`);
+    expect(searchRes.status).toBe(200);
+    expect(searchRes.body.users.some((u: any) => u.prepId === peer.prepId)).toBe(true);
+
+    const dmByTagRes = await request(app)
+      .post('/dms')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send({ recipientPrepId: peer.prepId });
+    expect(dmByTagRes.status).toBe(200);
+    expect(dmByTagRes.body.threadId).toBe(createDmRes.body.threadId);
+
+    // Allow customizing handle#tag
+    const updateTagRes = await request(app)
+      .patch('/users/me')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send({ prepId: 'e2e_tester#9001' });
+    expect(updateTagRes.status).toBe(200);
+    expect(updateTagRes.body.prepId).toBe('e2e_tester#9001');
+  });
+
+  it('supports mobile token login, refresh rotation, and logout via JSON body', async () => {
+    const mobileLogin = await request(app)
+      .post('/auth/login')
+      .set('x-client-type', 'mobile')
+      .send({ email: testEmail, password: updatedPassword });
+    expect(mobileLogin.status).toBe(200);
+    expect(mobileLogin.body.accessToken).toBeTruthy();
+    expect(mobileLogin.body.refreshToken).toBeTruthy();
+
+    const mobileRefresh = await request(app)
+      .post('/auth/refresh')
+      .set('x-client-type', 'mobile')
+      .send({ refreshToken: mobileLogin.body.refreshToken });
+    expect(mobileRefresh.status).toBe(200);
+    expect(mobileRefresh.body.accessToken).toBeTruthy();
+    expect(mobileRefresh.body.refreshToken).toBeTruthy();
+    expect(mobileRefresh.body.refreshToken).not.toBe(mobileLogin.body.refreshToken);
+
+    const mobileRevoke = await request(app)
+      .post('/users/me/revoke-sessions')
+      .set('Authorization', `Bearer ${mobileRefresh.body.accessToken}`)
+      .send({ refreshToken: mobileRefresh.body.refreshToken });
+    expect(mobileRevoke.status).toBe(200);
+    expect(mobileRevoke.body.activeSessions).toBe(1);
+
+    const mobileLogout = await request(app)
+      .post('/auth/logout')
+      .send({ refreshToken: mobileRefresh.body.refreshToken });
+    expect(mobileLogout.status).toBe(200);
+
+    const reuseRefresh = await request(app)
+      .post('/auth/refresh')
+      .set('x-client-type', 'mobile')
+      .send({ refreshToken: mobileRefresh.body.refreshToken });
+    expect(reuseRefresh.status).toBe(401);
   });
 });
