@@ -4,6 +4,7 @@ import PageWrapper from '@/components/layout/PageWrapper';
 import Spinner from '@/components/ui/Spinner';
 import Avatar from '@/components/ui/Avatar';
 import { useToast } from '@/components/ui/Toast';
+import { queryClient } from '@/lib/queryClient';
 import { videoService, VideoInfo, CommentInfo } from '@/services/video.service';
 import { socialService } from '@/services/social.service';
 import { useAuthStore } from '@/stores/authStore';
@@ -29,11 +30,18 @@ export default function VideoDetailPage() {
 
   const videoRef = useRef<HTMLVideoElement>(null);
 
-  const [video, setVideo] = useState<VideoInfo | null>(null);
-  const [comments, setComments] = useState<CommentInfo[]>([]);
-  const [recommended, setRecommended] = useState<VideoInfo[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [loadingComments, setLoadingComments] = useState(true);
+  const cachedVideoBundle = videoId
+    ? queryClient.getQueryData<{ video: VideoInfo; comments: CommentInfo[]; recommended: VideoInfo[] }>([
+        'video-detail',
+        videoId,
+      ])
+    : undefined;
+
+  const [video, setVideo] = useState<VideoInfo | null>(cachedVideoBundle?.video || null);
+  const [comments, setComments] = useState<CommentInfo[]>(cachedVideoBundle?.comments || []);
+  const [recommended, setRecommended] = useState<VideoInfo[]>(cachedVideoBundle?.recommended || []);
+  const [loading, setLoading] = useState(!cachedVideoBundle);
+  const [loadingComments, setLoadingComments] = useState(!cachedVideoBundle);
 
   const [theaterMode, setTheaterMode] = useState(false);
   const [playbackRate, setPlaybackRate] = useState<number>(1);
@@ -68,16 +76,34 @@ export default function VideoDetailPage() {
 
   const fetchAll = async () => {
     if (!videoId) return;
-    try {
+    const cacheKey = ['video-detail', videoId];
+    const cached = queryClient.getQueryData<{
+      video: VideoInfo;
+      comments: CommentInfo[];
+      recommended: VideoInfo[];
+    }>(cacheKey);
+    if (cached) {
+      setVideo(cached.video);
+      setComments(cached.comments);
+      setRecommended(cached.recommended);
+      setLoading(false);
+      setLoadingComments(false);
+    } else {
       setLoading(true);
       setLoadingComments(true);
-
+    }
+    try {
       const [videoData, commentsData, recommendedData] = await Promise.all([
         videoService.getVideo(videoId),
         videoService.getVideoComments(videoId),
         videoService.getRecommendedVideos(videoId),
       ]);
 
+      queryClient.setQueryData(cacheKey, {
+        video: videoData,
+        comments: commentsData,
+        recommended: recommendedData,
+      });
       setVideo(videoData);
       setComments(commentsData);
       setRecommended(recommendedData);
@@ -88,7 +114,7 @@ export default function VideoDetailPage() {
       }
     } catch (error) {
       console.error('Error fetching video:', error);
-      toast('error', 'Failed to load video.');
+      if (!cached) toast('error', 'Failed to load video.');
     } finally {
       setLoading(false);
       setLoadingComments(false);
@@ -295,11 +321,7 @@ export default function VideoDetailPage() {
   };
 
   if (loading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-bg-base">
-        <Spinner size="lg" />
-      </div>
-    );
+    return <div className="min-h-[60vh]" />;
   }
 
   if (!video) {

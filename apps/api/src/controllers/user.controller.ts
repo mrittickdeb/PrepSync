@@ -291,6 +291,18 @@ export async function searchUsers(
   }
 }
 
+function dedupeNetworkPeers<T extends { _id?: any }>(list: T[] = []): T[] {
+  const seen = new Set<string>();
+  const unique: T[] = [];
+  for (const item of list) {
+    const id = item?._id?.toString?.();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    unique.push(item);
+  }
+  return unique;
+}
+
 // ===== GET /users/me/network — Populated followers & following lists =====
 export async function getMyNetwork(
   req: Request,
@@ -306,9 +318,27 @@ export async function getMyNetwork(
       .populate('following', 'name prepId avatarUrl bio goal streak readinessIndex.overall')
       .lean();
 
+    const rawFollowers = (populated?.followers || []) as any[];
+    const rawFollowing = (populated?.following || []) as any[];
+    const followers = dedupeNetworkPeers(rawFollowers);
+    const following = dedupeNetworkPeers(rawFollowing);
+
+    // Self-heal any historical duplicate IDs in MongoDB arrays
+    if (followers.length !== rawFollowers.length || following.length !== rawFollowing.length) {
+      await User.updateOne(
+        { _id: currentUser._id },
+        {
+          $set: {
+            followers: followers.map((p) => p._id),
+            following: following.map((p) => p._id),
+          },
+        },
+      );
+    }
+
     res.json({
-      followers: populated?.followers || [],
-      following: populated?.following || [],
+      followers,
+      following,
     });
   } catch (error) {
     next(error);

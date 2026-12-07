@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { PageWrapper } from '@/components/layout';
 import MetricCard from './MetricCard';
@@ -17,46 +17,44 @@ export default function DashboardPage() {
   const userName = user?.name || 'User';
   const firstName = userName.split(' ')[0];
 
-  const [activityData, setActivityData] = useState<Record<string, number>>({});
-  const [recentSessions, setRecentSessions] = useState<SessionRow[]>([]);
-  const [totalSessions, setTotalSessions] = useState(0);
-  const [sessionsThisWeek, setSessionsThisWeek] = useState(0);
+  const { data: dashboardData } = useQuery({
+    queryKey: ['dashboard-summary', user?._id],
+    enabled: Boolean(user?._id),
+    staleTime: 60_000,
+    queryFn: async () => {
+      const [actData, sessionsRes] = await Promise.all([
+        getUserActivity().catch(() => ({})),
+        listSessions({ limit: 10 }).catch(() => ({ sessions: [], pagination: { total: 0 } })),
+      ]);
 
-  useEffect(() => {
-    async function loadDashboard() {
-      try {
-        const [actData, sessionsRes] = await Promise.all([
-          getUserActivity().catch(() => ({})),
-          listSessions({ limit: 10 }).catch(() => ({ sessions: [], pagination: { total: 0 } })),
-        ]);
+      const rawSessions = (sessionsRes.sessions || []) as any[];
+      const weekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
 
-        setActivityData(actData);
-        const rawSessions = (sessionsRes.sessions || []) as any[];
-        setTotalSessions(sessionsRes.pagination?.total || rawSessions.length);
+      const recentSessions: SessionRow[] = rawSessions.slice(0, 6).map((s) => ({
+        id: s._id,
+        date: new Date(s.startedAt).toLocaleDateString(undefined, {
+          month: 'short',
+          day: 'numeric',
+        }),
+        domain: s.domain as Domain,
+        type: (s.type || 'ai') as 'ai' | 'peer',
+        duration: `${s.durationMinutes || 20}:00`,
+        score: s.evaluationReport?.overallScore ?? 0,
+      }));
 
-        const weekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
-        setSessionsThisWeek(
-          rawSessions.filter((s) => new Date(s.startedAt).getTime() >= weekAgo).length,
-        );
+      return {
+        activityData: actData,
+        recentSessions,
+        totalSessions: sessionsRes.pagination?.total || rawSessions.length,
+        sessionsThisWeek: rawSessions.filter((s) => new Date(s.startedAt).getTime() >= weekAgo).length,
+      };
+    },
+  });
 
-        const mapped: SessionRow[] = rawSessions.slice(0, 6).map((s) => ({
-          id: s._id,
-          date: new Date(s.startedAt).toLocaleDateString(undefined, {
-            month: 'short',
-            day: 'numeric',
-          }),
-          domain: s.domain as Domain,
-          type: (s.type || 'ai') as 'ai' | 'peer',
-          duration: `${s.durationMinutes || 20}:00`,
-          score: s.evaluationReport?.overallScore ?? 0,
-        }));
-        setRecentSessions(mapped);
-      } catch (err) {
-        console.error('Failed to load dashboard data', err);
-      }
-    }
-    loadDashboard();
-  }, []);
+  const activityData = dashboardData?.activityData || {};
+  const recentSessions = dashboardData?.recentSessions || [];
+  const totalSessions = dashboardData?.totalSessions || 0;
+  const sessionsThisWeek = dashboardData?.sessionsThisWeek || 0;
 
   const readinessMap: Record<Domain, number> = {
     dsa: user?.readinessIndex?.dsa ?? 0,

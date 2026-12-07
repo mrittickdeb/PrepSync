@@ -654,24 +654,42 @@ export const toggleFollow = async (req: Request, res: Response) => {
     const targetUserObjId = new mongoose.Types.ObjectId(targetUserId);
     const currentUserObjId = new mongoose.Types.ObjectId(userId);
 
-    const followingIndex = currentUser.following.findIndex((id) => id.toString() === targetUserId.toString());
+    const alreadyFollowing = currentUser.following.some(
+      (id) => id.toString() === targetUserId.toString(),
+    );
 
     let isFollowing = false;
+    let updatedMe: any;
+    let updatedTarget: any;
 
-    if (followingIndex > -1) {
-      currentUser.following.splice(followingIndex, 1);
-      const followerIndex = targetUser.followers.findIndex((id) => id.toString() === userId.toString());
-      if (followerIndex > -1) {
-        targetUser.followers.splice(followerIndex, 1);
-      }
+    if (alreadyFollowing) {
+      [updatedMe, updatedTarget] = await Promise.all([
+        User.findByIdAndUpdate(
+          userId,
+          { $pull: { following: targetUserObjId } },
+          { new: true },
+        ),
+        User.findByIdAndUpdate(
+          targetUserId,
+          { $pull: { followers: currentUserObjId } },
+          { new: true },
+        ),
+      ]);
     } else {
-      currentUser.following.push(targetUserObjId);
-      targetUser.followers.push(currentUserObjId);
+      [updatedMe, updatedTarget] = await Promise.all([
+        User.findByIdAndUpdate(
+          userId,
+          { $addToSet: { following: targetUserObjId } },
+          { new: true },
+        ),
+        User.findByIdAndUpdate(
+          targetUserId,
+          { $addToSet: { followers: currentUserObjId } },
+          { new: true },
+        ),
+      ]);
       isFollowing = true;
     }
-
-    await currentUser.save();
-    await targetUser.save();
 
     if (isFollowing) {
       await notifyUser({
@@ -684,10 +702,17 @@ export const toggleFollow = async (req: Request, res: Response) => {
       });
     }
 
+    const uniqueFollowingCount = new Set(
+      (updatedMe?.following || []).map((id: any) => id.toString()),
+    ).size;
+    const uniqueFollowersCount = new Set(
+      (updatedTarget?.followers || []).map((id: any) => id.toString()),
+    ).size;
+
     return res.status(200).json({
       isFollowing,
-      followingCount: currentUser.following.length,
-      followersCount: targetUser.followers.length,
+      followingCount: uniqueFollowingCount,
+      followersCount: uniqueFollowersCount,
     });
   } catch (error) {
     console.error('Error toggling follow:', error);

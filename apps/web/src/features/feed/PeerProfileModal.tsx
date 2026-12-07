@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Avatar from '@/components/ui/Avatar';
-import Spinner from '@/components/ui/Spinner';
 import { useToast } from '@/components/ui/Toast';
 import { PeerProfileInfo, PostInfo, socialService } from '@/services/social.service';
 import { createDMThread, sendDMMessage } from '@/services/dm.service';
@@ -137,7 +136,7 @@ export default function PeerProfileModal({
 
         {loading || !profile ? (
           <div className="py-16 flex items-center justify-center">
-            <Spinner size="lg" />
+            <p className="text-caption text-text-muted font-sans">Loading peer profile...</p>
           </div>
         ) : (
           <div className="overflow-y-auto p-5 flex flex-col gap-5">

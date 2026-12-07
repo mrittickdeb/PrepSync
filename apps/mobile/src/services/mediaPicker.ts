@@ -5,7 +5,7 @@ export interface PickedMedia {
   uri: string;
   filename: string;
   mimeType: string;
-  kind: 'image' | 'pdf' | 'video';
+  kind: 'image' | 'video' | 'audio' | 'document' | 'pdf';
   durationSec?: number;
 }
 
@@ -117,5 +117,50 @@ export async function pickPdfDocument(): Promise<PickedMedia | null> {
     filename: doc.name || `document_${Date.now()}.pdf`,
     mimeType: doc.mimeType || 'application/pdf',
     kind: 'pdf',
+  };
+}
+
+/** Opens the native file picker for audio files (MP3, WAV, M4A, OGG, etc.). */
+export async function pickAudioDocument(): Promise<PickedMedia | null> {
+  const res = await DocumentPicker.getDocumentAsync({
+    type: 'audio/*',
+    copyToCacheDirectory: true,
+  });
+
+  if (res.canceled || !res.assets?.[0]) return null;
+  const doc = res.assets[0];
+  return {
+    uri: doc.uri,
+    filename: doc.name || `audio_${Date.now()}.mp3`,
+    mimeType: doc.mimeType || 'audio/mpeg',
+    kind: 'audio',
+  };
+}
+
+/** Opens the native file picker for any document or archive (PDF, DOC, TXT, ZIP, etc.). */
+export async function pickAnyDocument(): Promise<PickedMedia | null> {
+  const res = await DocumentPicker.getDocumentAsync({
+    type: '*/*',
+    copyToCacheDirectory: true,
+  });
+
+  if (res.canceled || !res.assets?.[0]) return null;
+  const doc = res.assets[0];
+  const lower = (doc.name || '').toLowerCase();
+  const mime = doc.mimeType || 'application/octet-stream';
+  const kind: PickedMedia['kind'] = mime.startsWith('image/')
+    ? 'image'
+    : mime.startsWith('video/')
+      ? 'video'
+      : mime.startsWith('audio/')
+        ? 'audio'
+        : lower.endsWith('.pdf') || mime === 'application/pdf'
+          ? 'pdf'
+          : 'document';
+  return {
+    uri: doc.uri,
+    filename: doc.name || `file_${Date.now()}`,
+    mimeType: mime,
+    kind,
   };
 }

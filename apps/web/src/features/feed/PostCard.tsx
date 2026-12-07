@@ -617,6 +617,8 @@ export default function PostCard({
                   <img
                     src={att.url}
                     alt="Post media"
+                    loading="lazy"
+                    decoding="async"
                     className={`w-full object-cover hover:scale-[1.01] transition-transform ${
                       post.attachments.length === 1 ? 'max-h-96' : 'h-48'
                     }`}

@@ -1,7 +1,7 @@
-import { Suspense, lazy, useEffect } from 'react';
+import { Suspense, useEffect } from 'react';
 import { Routes, Route, Navigate, Outlet } from 'react-router-dom';
 import { AppLayout, CommunityLayout } from '@/components/layout';
-import { Spinner, ToastProvider } from '@/components/ui';
+import { ToastProvider } from '@/components/ui';
 import AuthGuard from '@/components/guards/AuthGuard';
 import { useAuthStore } from '@/stores/authStore';
 import {
@@ -13,37 +13,28 @@ import {
   OnboardingPage,
   AuthCallbackPage,
 } from '@/features/auth';
-
-// Lazy-loaded heavy workspace & community routes
-const DashboardPage = lazy(() => import('@/features/dashboard/DashboardPage'));
-const AIRoomPage = lazy(() => import('@/features/ai-room/AIRoomPage'));
-const EvaluationReportPage = lazy(() => import('@/features/ai-room/EvaluationReportPage'));
-const PeerRoomPage = lazy(() => import('@/features/peer-room/PeerRoomPage'));
-const PeerRoomCallPage = lazy(() => import('@/features/peer-room/PeerRoomCallPage'));
-const JoinRoomPage = lazy(() => import('@/features/peer-room/JoinRoomPage'));
-const DomainGroupsPage = lazy(() => import('@/features/groups/DomainGroupsPage'));
-const GroupCallPage = lazy(() => import('@/features/groups/GroupCallPage'));
-const DMsPage = lazy(() => import('@/features/dms/DMsPage'));
-const DMCallPage = lazy(() => import('@/features/dms/DMCallPage'));
-const SessionHistoryPage = lazy(() => import('@/features/history/SessionHistoryPage'));
-const SettingsPage = lazy(() => import('@/features/settings/SettingsPage'));
-
-// Lazy-loaded Community Hub routes
-const SocialFeedPage = lazy(() => import('@/features/feed/SocialFeedPage'));
-const ExploreCommunitiesPage = lazy(() => import('@/features/communities/ExploreCommunitiesPage'));
-const CommunityDetailPage = lazy(() => import('@/features/communities/CommunityDetailPage'));
-const VideoCatalogPage = lazy(() => import('@/features/watch/VideoCatalogPage'));
-const VideoDetailPage = lazy(() => import('@/features/watch/VideoDetailPage'));
-const LiveStreamsPage = lazy(() => import('@/features/stream/LiveStreamsPage'));
-const LiveStreamViewPage = lazy(() => import('@/features/stream/LiveStreamViewPage'));
-
-function RouteLoader() {
-  return (
-    <div className="min-h-[60vh] flex items-center justify-center">
-      <Spinner size="lg" />
-    </div>
-  );
-}
+import {
+  LandingPage,
+  DashboardPage,
+  AIRoomPage,
+  EvaluationReportPage,
+  PeerRoomPage,
+  PeerRoomCallPage,
+  JoinRoomPage,
+  DomainGroupsPage,
+  GroupCallPage,
+  DMsPage,
+  DMCallPage,
+  SessionHistoryPage,
+  SettingsPage,
+  SocialFeedPage,
+  ExploreCommunitiesPage,
+  CommunityDetailPage,
+  VideoCatalogPage,
+  VideoDetailPage,
+  LiveStreamsPage,
+  LiveStreamViewPage,
+} from '@/routes';
 
 function PeerRoomRoute() {
   const { isAuthenticated, isLoading, refreshAuth } = useAuthStore();
@@ -55,7 +46,7 @@ function PeerRoomRoute() {
   }, [isAuthenticated, isLoading, refreshAuth]);
 
   if (isLoading) {
-    return <RouteLoader />;
+    return <div className="min-h-screen bg-bg-base" />;
   }
 
   if (isAuthenticated) {
@@ -69,12 +60,10 @@ function PeerRoomRoute() {
   return <Outlet />;
 }
 
-const LandingPage = lazy(() => import('@/features/landing/LandingPage'));
-
 export default function App() {
   return (
     <ToastProvider>
-      <Suspense fallback={<RouteLoader />}>
+      <Suspense fallback={null}>
         <Routes>
           {/* Public routes */}
           <Route path="/" element={<LandingPage />} />

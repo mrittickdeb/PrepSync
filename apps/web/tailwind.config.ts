@@ -82,8 +82,8 @@ const config: Config = {
         full: '9999px',
       },
       animation: {
-        'page-enter': 'pageEnter 200ms ease-out',
-        'modal-enter': 'modalEnter 180ms ease-out',
+        'page-enter': 'pageEnter 120ms ease-out',
+        'modal-enter': 'modalEnter 160ms ease-out',
         'toast-enter': 'toastEnter 250ms ease-out',
         'toast-exit': 'toastExit 250ms ease-in',
         'pulse-ring': 'pulseRing 2000ms ease-in-out infinite',
@@ -92,8 +92,8 @@ const config: Config = {
       },
       keyframes: {
         pageEnter: {
-          '0%': { opacity: '0', transform: 'translateY(8px)' },
-          '100%': { opacity: '1', transform: 'translateY(0)' },
+          '0%': { opacity: '0.88' },
+          '100%': { opacity: '1' },
         },
         modalEnter: {
           '0%': { opacity: '0', transform: 'scale(0.96)' },

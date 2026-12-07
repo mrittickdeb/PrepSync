@@ -3,10 +3,11 @@ import mongoose, { Schema, Document, Model } from 'mongoose';
 // ===== Subdocument Interfaces =====
 
 interface AttachmentDoc {
-  type: 'image' | 'pdf' | 'audio' | 'voice' | 'video';
+  type: 'image' | 'video' | 'audio' | 'document' | 'pdf' | 'voice';
   url: string;
   filename: string;
   filesize: number;
+  mimeType?: string;
   duration?: number;
 }
 
@@ -50,11 +51,12 @@ const attachmentSchema = new Schema<AttachmentDoc>(
     type: {
       type: String,
       required: true,
-      enum: ['image', 'pdf', 'audio', 'voice', 'video'],
+      enum: ['image', 'video', 'audio', 'document', 'pdf', 'voice'],
     },
     url: { type: String, required: true },
     filename: { type: String, required: true },
     filesize: { type: Number, required: true },
+    mimeType: { type: String },
     duration: { type: Number },
   },
   { _id: false },

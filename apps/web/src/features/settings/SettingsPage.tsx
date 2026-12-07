@@ -38,15 +38,26 @@ export default function SettingsPage() {
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [followersList, setFollowersList] = useState<NetworkPeer[]>([]);
   const [followingList, setFollowingList] = useState<NetworkPeer[]>([]);
+  const [networkLoaded, setNetworkLoaded] = useState(false);
   const [networkModal, setNetworkModal] = useState<'followers' | 'following' | null>(null);
+  const [togglingPeerId, setTogglingPeerId] = useState<string | null>(null);
 
   const loadNetwork = useCallback(async () => {
+    const dedupePeers = (list: NetworkPeer[] = []) => {
+      const seen = new Set<string>();
+      return list.filter((p) => {
+        if (!p?._id || seen.has(p._id)) return false;
+        seen.add(p._id);
+        return true;
+      });
+    };
     try {
       const { data } = await api.get<{ followers: NetworkPeer[]; following: NetworkPeer[] }>(
         '/users/me/network',
       );
-      setFollowersList(data.followers || []);
-      setFollowingList(data.following || []);
+      setFollowersList(dedupePeers(data.followers));
+      setFollowingList(dedupePeers(data.following));
+      setNetworkLoaded(true);
     } catch {
       // Ignore transient network errors
     }
@@ -289,7 +300,7 @@ export default function SettingsPage() {
                   className="hover:bg-bg-overlay rounded-lg py-1 transition-colors cursor-pointer"
                 >
                   <p className="text-heading font-mono font-semibold text-text-primary">
-                    {followersList.length || user?.followers?.length || 0}
+                    {networkLoaded ? followersList.length : new Set(user?.followers || []).size}
                   </p>
                   <p className="text-[11px] font-sans text-text-muted">Followers</p>
                 </button>
@@ -302,7 +313,7 @@ export default function SettingsPage() {
                   className="hover:bg-bg-overlay rounded-lg py-1 transition-colors cursor-pointer"
                 >
                   <p className="text-heading font-mono font-semibold text-text-primary">
-                    {followingList.length || user?.following?.length || 0}
+                    {networkLoaded ? followingList.length : new Set(user?.following || []).size}
                   </p>
                   <p className="text-[11px] font-sans text-text-muted">Following</p>
                 </button>
@@ -671,17 +682,22 @@ export default function SettingsPage() {
                         </button>
                         <button
                           type="button"
+                          disabled={togglingPeerId === peer._id}
                           onClick={async () => {
+                            if (togglingPeerId) return;
+                            setTogglingPeerId(peer._id);
                             try {
                               await socialService.followUser(peer._id);
                               await Promise.all([loadNetwork(), fetchUser()]);
                             } catch {
                               toast('error', 'Could not update follow status.');
+                            } finally {
+                              setTogglingPeerId(null);
                             }
                           }}
-                          className="px-2.5 py-1 rounded-lg bg-bg-surface border border-border-default text-xs text-text-secondary hover:border-accent cursor-pointer"
+                          className="px-2.5 py-1 rounded-lg bg-bg-surface border border-border-default text-xs text-text-secondary hover:border-accent cursor-pointer disabled:opacity-60"
                         >
-                          {isFollowingPeer ? 'Following' : 'Follow'}
+                          {togglingPeerId === peer._id ? '...' : isFollowingPeer ? 'Following' : 'Follow'}
                         </button>
                       </div>
                     </div>

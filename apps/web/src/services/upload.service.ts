@@ -118,8 +118,12 @@ export async function uploadToCloudinary(
           filenameOverride ||
           data.original_filename ||
           (file instanceof File ? file.name : 'voice-message');
+        let finalUrl: string = data.secure_url || '';
+        if (finalUrl.includes('res.cloudinary.com') && finalUrl.includes('/image/upload/') && !finalUrl.includes('/image/upload/f_')) {
+          finalUrl = finalUrl.replace('/image/upload/', '/image/upload/f_auto,q_auto/');
+        }
         resolve({
-          url: data.secure_url,
+          url: finalUrl,
           publicId: data.public_id,
           format: data.format,
           bytes: data.bytes,

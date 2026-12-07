@@ -169,7 +169,8 @@ export async function sendMessage(
         url: string;
         filename: string;
         filesize: number;
-        type: 'image' | 'pdf' | 'audio' | 'voice' | 'video';
+        type: 'image' | 'video' | 'audio' | 'document' | 'pdf' | 'voice';
+        mimeType?: string;
         duration?: number;
       }[];
       replyTo?: {
@@ -181,6 +182,10 @@ export async function sendMessage(
 
     if (type === 'text' && (!content || !content.trim())) {
       throw ApiError.badRequest('Message content is required');
+    }
+
+    if ((type === 'file' || type === 'voice') && (!attachments || attachments.length === 0)) {
+      throw ApiError.badRequest('Attachments are required for file/voice messages');
     }
 
     // Verify user is participant
@@ -202,11 +207,15 @@ export async function sendMessage(
 
     const firstAttType = attachments?.[0]?.type;
     const fallbackPreview =
-      type === 'voice' || firstAttType === 'voice' || firstAttType === 'audio'
+      type === 'voice' || firstAttType === 'voice'
         ? '🎤 Voice message'
-        : firstAttType === 'image'
-          ? '📷 Photo'
-          : '📎 File';
+        : firstAttType === 'audio'
+          ? '🎵 Audio'
+          : firstAttType === 'video'
+            ? '🎬 Video'
+            : firstAttType === 'image'
+              ? '📷 Photo'
+              : '📎 File';
 
     // Update thread with last message info
     thread.lastMessageAt = new Date();

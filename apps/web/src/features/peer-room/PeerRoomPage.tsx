@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { Suspense, lazy, useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { Button } from '@/components/ui';
 import { useToast } from '@/components/ui/Toast';
@@ -19,9 +19,14 @@ import {
   leaveRoom as socketLeaveRoom,
   sendRoomMessage,
 } from '@/services/socket';
-import CodeEditor from './CodeEditor';
-import Whiteboard from './Whiteboard';
-import VideoCall from './VideoCall';
+
+const loadCodeEditor = () => import('./CodeEditor');
+const loadWhiteboard = () => import('./Whiteboard');
+const loadVideoCall = () => import('./VideoCall');
+
+const CodeEditor = lazy(loadCodeEditor);
+const Whiteboard = lazy(loadWhiteboard);
+const VideoCall = lazy(loadVideoCall);
 
 type RoomView = 'create' | 'lobby' | 'active' | 'ended';
 
@@ -65,6 +70,11 @@ export default function PeerRoomPage() {
 
   // Socket.io lifecycle for active room
   useEffect(() => {
+    if (view === 'lobby' || view === 'active') {
+      loadCodeEditor();
+      loadWhiteboard();
+      loadVideoCall();
+    }
     if ((view === 'active' || view === 'lobby') && roomId) {
       const socket = connectSocket();
       socketJoinRoom(roomId, participantDisplayName);
@@ -436,7 +446,9 @@ export default function PeerRoomPage() {
           <div className="w-full md:w-[320px] bg-bg-surface border-b md:border-b-0 md:border-r border-border-subtle flex flex-col shrink-0 h-[380px] md:h-auto">
             {/* WebRTC Video */}
             <div className="p-3 border-b border-border-subtle">
-              <VideoCall roomId={roomId} displayName={participantDisplayName} />
+              <Suspense fallback={null}>
+                <VideoCall roomId={roomId} displayName={participantDisplayName} />
+              </Suspense>
             </div>
 
             {/* Room Chat — Socket.io powered */}
@@ -508,17 +520,21 @@ export default function PeerRoomPage() {
             </div>
             <div className="flex-1 min-h-0 relative">
               <div className={clsx('absolute inset-0', activePanel === 'editor' ? 'flex flex-col' : 'hidden')}>
-                <CodeEditor
-                  roomId={roomId}
-                  onRunCode={handleRunCode}
-                  isRunning={isRunning}
-                  output={codeOutput}
-                  initialCode={initialCode}
-                  initialLanguage={initialLanguage}
-                />
+                <Suspense fallback={null}>
+                  <CodeEditor
+                    roomId={roomId}
+                    onRunCode={handleRunCode}
+                    isRunning={isRunning}
+                    output={codeOutput}
+                    initialCode={initialCode}
+                    initialLanguage={initialLanguage}
+                  />
+                </Suspense>
               </div>
               <div className={clsx('absolute inset-0', activePanel === 'whiteboard' ? 'flex flex-col' : 'hidden')}>
-                <Whiteboard roomId={roomId} initialState={initialWhiteboardState} />
+                <Suspense fallback={null}>
+                  <Whiteboard roomId={roomId} initialState={initialWhiteboardState} />
+                </Suspense>
               </div>
             </div>
           </div>

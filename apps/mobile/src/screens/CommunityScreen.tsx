@@ -3,7 +3,6 @@ import {
   ActivityIndicator,
   Alert,
   FlatList,
-  Image,
   Linking,
   Modal,
   Pressable,
@@ -17,6 +16,7 @@ import {
 import * as Haptics from 'expo-haptics';
 import * as WebBrowser from 'expo-web-browser';
 import Screen from '@/components/Screen';
+import SmartImage from '@/components/SmartImage';
 import { CameraIcon, ImageIcon, VideoIcon } from '@/components/Icons';
 import {
   capturePhotoFromCamera,
@@ -757,7 +757,17 @@ export default function CommunityScreen({ navigation }: { navigation: any }) {
                     style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}
                   >
                     {item.author?.avatarUrl ? (
-                      <Image source={{ uri: item.author.avatarUrl }} style={styles.postAvatar} />
+                      <SmartImage
+                        uri={item.author.avatarUrl}
+                        style={styles.postAvatar}
+                        fallback={
+                          <View style={styles.postAvatarPlaceholder}>
+                            <Text style={styles.postAvatarText}>
+                              {(item.author?.name || 'P').charAt(0).toUpperCase()}
+                            </Text>
+                          </View>
+                        }
+                      />
                     ) : (
                       <View style={styles.postAvatarPlaceholder}>
                         <Text style={styles.postAvatarText}>
@@ -780,7 +790,7 @@ export default function CommunityScreen({ navigation }: { navigation: any }) {
                 {item.attachments?.map((att, idx) =>
                   att.type === 'image' ? (
                     <Pressable key={idx} onPress={() => setPreviewImg(att.url)}>
-                      <Image source={{ uri: att.url }} style={styles.postImage} />
+                      <SmartImage uri={att.url} style={styles.postImage} />
                     </Pressable>
                   ) : null,
                 )}
@@ -914,7 +924,7 @@ export default function CommunityScreen({ navigation }: { navigation: any }) {
                 <Pressable onPress={() => handleOpenVideoDetail(item)} style={styles.card}>
                   {thumb ? (
                     <View style={styles.thumbWrap}>
-                      <Image source={{ uri: thumb }} style={styles.videoThumb} />
+                      <SmartImage uri={thumb} style={styles.videoThumb} />
                       <View style={styles.durationBadge}>
                         <Text style={styles.durationText}>{item.duration || 'Video'}</Text>
                       </View>
@@ -1072,7 +1082,7 @@ export default function CommunityScreen({ navigation }: { navigation: any }) {
                 <ScrollView horizontal style={{ marginTop: 8 }}>
                   <View style={{ flexDirection: 'row', gap: 8 }}>
                     {postImages.map((uri) => (
-                      <Image key={uri} source={{ uri }} style={styles.previewThumb} />
+                      <SmartImage key={uri} uri={uri} style={styles.previewThumb} />
                     ))}
                   </View>
                 </ScrollView>
@@ -1256,7 +1266,7 @@ export default function CommunityScreen({ navigation }: { navigation: any }) {
       <Modal visible={Boolean(previewImg)} transparent onRequestClose={() => setPreviewImg(null)}>
         <Pressable style={styles.lightboxBackdrop} onPress={() => setPreviewImg(null)}>
           {previewImg ? (
-            <Image source={{ uri: previewImg }} style={styles.lightboxImg} resizeMode="contain" />
+            <SmartImage uri={previewImg} style={styles.lightboxImg} resizeMode="contain" />
           ) : null}
         </Pressable>
       </Modal>
@@ -1573,6 +1583,13 @@ export default function CommunityScreen({ navigation }: { navigation: any }) {
                         {item.author?.prepId ? ` (${item.author.prepId})` : ''}
                       </Text>
                       <Text style={styles.commentText}>{item.content}</Text>
+                      {item.attachments?.map((att, idx) =>
+                        att.type === 'image' ? (
+                          <Pressable key={idx} onPress={() => setPreviewImg(att.url)}>
+                            <SmartImage uri={att.url} style={styles.postImage} />
+                          </Pressable>
+                        ) : null,
+                      )}
                     </View>
                   )}
                 />

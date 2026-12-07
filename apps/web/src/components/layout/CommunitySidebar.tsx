@@ -3,6 +3,7 @@ import { NavLink, useLocation } from 'react-router-dom';
 import { clsx } from 'clsx';
 import Avatar from '../ui/Avatar';
 import { streamService } from '@/services/stream.service';
+import { prefetchRoute } from '@/routes';
 
 interface CommunitySidebarProps {
   userName?: string;
@@ -206,6 +207,9 @@ export default function CommunitySidebar({
                 <li key={item.path}>
                   <NavLink
                     to={item.path}
+                    onMouseEnter={() => prefetchRoute(item.path)}
+                    onFocus={() => prefetchRoute(item.path)}
+                    onTouchStart={() => prefetchRoute(item.path)}
                     className={clsx(
                       'flex items-center gap-3 px-3 py-2.5 rounded-lg text-body font-sans transition-colors duration-150 relative',
                       isActive
@@ -245,6 +249,9 @@ export default function CommunitySidebar({
         <div className={clsx('px-3 pb-4', collapsed && 'px-2')}>
           <NavLink
             to="/dashboard"
+            onMouseEnter={() => prefetchRoute('/dashboard')}
+            onFocus={() => prefetchRoute('/dashboard')}
+            onTouchStart={() => prefetchRoute('/dashboard')}
             className={clsx(
               'flex items-center gap-3 px-3 py-[10px] rounded-md text-caption font-sans border border-border-subtle hover:border-text-secondary hover:bg-bg-overlay text-text-secondary transition-colors duration-150',
               collapsed && 'justify-center px-0',

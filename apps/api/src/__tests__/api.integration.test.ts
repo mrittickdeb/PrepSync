@@ -230,4 +230,114 @@ describe('PrepSync API Integration', () => {
       .send({ refreshToken: mobileRefresh.body.refreshToken });
     expect(reuseRefresh.status).toBe(401);
   });
+
+  it('supports DM document, video, audio, and voice attachments', async () => {
+    const { User } = await import('../models');
+    const peer = await User.findOne({ email: 'peer-e2e@prepsync.dev' });
+    expect(peer).toBeTruthy();
+
+    const dmRes = await request(app)
+      .post('/dms')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send({ recipientId: peer!._id.toString() });
+    expect(dmRes.status).toBe(200);
+    const threadId = dmRes.body.threadId;
+
+    const docRes = await request(app)
+      .post(`/dms/${threadId}/messages`)
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send({
+        type: 'file',
+        content: 'notes.docx',
+        attachments: [
+          {
+            type: 'document',
+            url: 'https://example.com/notes.docx',
+            filename: 'notes.docx',
+            filesize: 2048,
+            mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          },
+        ],
+      });
+    expect(docRes.status).toBe(201);
+    expect(docRes.body.attachments[0]?.type).toBe('document');
+
+    const videoRes = await request(app)
+      .post(`/dms/${threadId}/messages`)
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send({
+        type: 'file',
+        attachments: [
+          {
+            type: 'video',
+            url: 'https://example.com/clip.mp4',
+            filename: 'clip.mp4',
+            filesize: 4096,
+            mimeType: 'video/mp4',
+            duration: 12,
+          },
+        ],
+      });
+    expect(videoRes.status).toBe(201);
+    expect(videoRes.body.attachments[0]?.type).toBe('video');
+
+    const voiceRes = await request(app)
+      .post(`/dms/${threadId}/messages`)
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send({
+        type: 'voice',
+        attachments: [
+          {
+            type: 'voice',
+            url: 'https://example.com/voice.webm',
+            filename: 'Voice message',
+            filesize: 1500,
+            mimeType: 'audio/webm',
+            duration: 5,
+          },
+        ],
+      });
+    expect(voiceRes.status).toBe(201);
+    expect(voiceRes.body.type).toBe('voice');
+  });
+
+  it('deduplicates follow and follower lists atomically in GET /users/me/network', async () => {
+    const { User } = await import('../models');
+    const me = await User.findOne({ email: testEmail });
+    const peer = await User.findOne({ email: 'peer-e2e@prepsync.dev' });
+    expect(me).toBeTruthy();
+    expect(peer).toBeTruthy();
+
+    // Seed historical duplicate IDs directly in MongoDB to verify self-healing
+    await User.updateOne(
+      { _id: me!._id },
+      { $set: { following: [peer!._id, peer!._id], followers: [peer!._id, peer!._id] } },
+    );
+
+    const netRes = await request(app)
+      .get('/users/me/network')
+      .set('Authorization', `Bearer ${accessToken}`);
+    expect(netRes.status).toBe(200);
+    expect(netRes.body.following).toHaveLength(1);
+    expect(netRes.body.followers).toHaveLength(1);
+
+    // Toggle unfollow cleans completely even with prior state
+    const unfollowRes = await request(app)
+      .post('/users/follow')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send({ targetUserId: peer!._id.toString() });
+    expect(unfollowRes.status).toBe(200);
+    expect(unfollowRes.body.isFollowing).toBe(false);
+    expect(unfollowRes.body.followingCount).toBe(0);
+
+    // Re-follow stays strictly unique
+    const followRes = await request(app)
+      .post('/users/follow')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send({ targetUserId: peer!._id.toString() });
+    expect(followRes.status).toBe(200);
+    expect(followRes.body.isFollowing).toBe(true);
+    expect(followRes.body.followingCount).toBe(1);
+    expect(followRes.body.followersCount).toBe(1);
+  });
 });

@@ -1,8 +1,8 @@
 import { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import PageWrapper from '@/components/layout/PageWrapper';
-import Spinner from '@/components/ui/Spinner';
 import { useToast } from '@/components/ui/Toast';
+import { queryClient } from '@/lib/queryClient';
 import {
   COMMUNITY_ACCENT_COLORS,
   COMMUNITY_CATEGORIES,
@@ -16,8 +16,15 @@ export default function ExploreCommunitiesPage() {
   const currentUser = useAuthStore((s) => s.user);
   const { toast } = useToast();
 
-  const [communities, setCommunities] = useState<CommunityInfo[]>([]);
-  const [loading, setLoading] = useState(true);
+  const initialCache = queryClient.getQueryData<CommunityInfo[]>([
+    'explore-communities',
+    '',
+    'All',
+    'all',
+    'active',
+  ]);
+  const [communities, setCommunities] = useState<CommunityInfo[]>(initialCache || []);
+  const [loading, setLoading] = useState(!initialCache);
   const [searchInput, setSearchInput] = useState('');
   const [appliedSearch, setAppliedSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
@@ -36,18 +43,26 @@ export default function ExploreCommunitiesPage() {
   const [createError, setCreateError] = useState('');
 
   const fetchCommunities = useCallback(async () => {
-    try {
+    const cacheKey = ['explore-communities', appliedSearch, selectedCategory, filterTab, sortBy];
+    const cached = queryClient.getQueryData<CommunityInfo[]>(cacheKey);
+    if (cached) {
+      setCommunities(cached);
+      setLoading(false);
+    } else if (communities.length === 0) {
       setLoading(true);
+    }
+    try {
       const data = await communityService.listCommunities({
         search: appliedSearch,
         category: selectedCategory,
         filter: filterTab,
         sort: sortBy,
       });
+      queryClient.setQueryData(cacheKey, data);
       setCommunities(data);
     } catch (error) {
       console.error('Error fetching communities:', error);
-      toast('error', 'Failed to load communities.');
+      if (!cached) toast('error', 'Failed to load communities.');
     } finally {
       setLoading(false);
     }
@@ -243,9 +258,7 @@ export default function ExploreCommunitiesPage() {
 
         {/* Grid */}
         {loading ? (
-          <div className="flex items-center justify-center py-20">
-            <Spinner size="lg" />
-          </div>
+          <div className="min-h-[260px]" />
         ) : communities.length === 0 ? (
           <div className="bg-bg-surface border border-border-subtle rounded-xl p-14 text-center flex flex-col items-center gap-2">
             <p className="text-heading text-text-primary font-sans font-semibold">

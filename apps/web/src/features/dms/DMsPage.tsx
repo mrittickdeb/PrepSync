@@ -9,13 +9,23 @@ import {
   searchPeers,
   getDMMessages,
   sendDMMessage,
+  sendDMVoiceMessage,
   type DMThreadData,
   type DMMessageData,
+  type DMAttachmentData,
   type PeerSearchResult,
 } from '@/services/dm.service';
 import { createRoom } from '@/services/room.service';
-import { uploadFile, formatFileSize, getFileDownloadUrl } from '@/services/upload.service';
+import {
+  uploadToCloudinary,
+  getAttachmentType,
+  validateFile,
+  formatFileSize,
+  getFileDownloadUrl,
+  FILE_ACCEPT,
+} from '@/services/upload.service';
 import { useAuthStore } from '@/stores/authStore';
+import { queryClient } from '@/lib/queryClient';
 import { connectSocket } from '@/services/socket';
 import DMCallModal from './DMCallModal';
 
@@ -188,6 +198,21 @@ function NewDMButton({
   );
 }
 
+const DOC_ICONS: Record<string, string> = {
+  pdf: '📕',
+  doc: '📘',
+  docx: '📘',
+  xls: '📗',
+  xlsx: '📗',
+  ppt: '📙',
+  pptx: '📙',
+  txt: '📝',
+  csv: '📊',
+  zip: '📦',
+  rar: '📦',
+  '7z': '📦',
+};
+
 export default function DMsPage() {
   const { threadId: activeThreadId } = useParams<{ threadId?: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -195,18 +220,31 @@ export default function DMsPage() {
   const user = useAuthStore((s) => s.user);
   const { toast } = useToast();
 
-  const [threads, setThreads] = useState<DMThreadData[]>([]);
+  const initialThreadsCache = queryClient.getQueryData<{ threads: DMThreadData[] }>(['dm-threads']);
+  const initialMsgsCache = activeThreadId
+    ? queryClient.getQueryData<{ messages: DMMessageData[] }>(['dm-messages', activeThreadId])
+    : undefined;
+  const [threads, setThreads] = useState<DMThreadData[]>(initialThreadsCache?.threads || []);
   const [threadSearch, setThreadSearch] = useState('');
   const [sidebarPeers, setSidebarPeers] = useState<PeerSearchResult[]>([]);
   const [searchingSidebarPeers, setSearchingSidebarPeers] = useState(false);
-  const [messages, setMessages] = useState<DMMessageData[]>([]);
-  const [loadingThreads, setLoadingThreads] = useState(true);
-  const [loadingMessages, setLoadingMessages] = useState(false);
+  const [messages, setMessages] = useState<DMMessageData[]>(initialMsgsCache?.messages || []);
+  const [loadingThreads, setLoadingThreads] = useState(!initialThreadsCache);
+  const [loadingMessages, setLoadingMessages] = useState(Boolean(activeThreadId) && !initialMsgsCache);
   const [messageInput, setMessageInput] = useState('');
   const [sending, setSending] = useState(false);
   const [creatingRoom, setCreatingRoom] = useState(false);
-  const [uploading, setUploading] = useState(false);
+  const [showAttachMenu, setShowAttachMenu] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [previewFile, setPreviewFile] = useState<{ file: File; previewUrl: string; type: string } | null>(null);
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordingDuration, setRecordingDuration] = useState(0);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const recordingChunksRef = useRef<Blob[]>([]);
+  const recordingTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const attachMenuRef = useRef<HTMLDivElement>(null);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
   const [replyingTo, setReplyingTo] = useState<{ messageId: string; senderName: string; content: string } | null>(null);
   const [activeCall, setActiveCall] = useState<{
@@ -305,8 +343,14 @@ export default function DMsPage() {
   }, [messages]);
 
   const fetchThreads = async () => {
+    const cached = queryClient.getQueryData<{ threads: DMThreadData[] }>(['dm-threads']);
+    if (cached) {
+      setThreads(cached.threads);
+      setLoadingThreads(false);
+    }
     try {
       const data = await listDMThreads();
+      queryClient.setQueryData(['dm-threads'], data);
       setThreads(data.threads);
     } catch {
       // ignore
@@ -318,6 +362,7 @@ export default function DMsPage() {
   const fetchThreadsSilently = async () => {
     try {
       const data = await listDMThreads();
+      queryClient.setQueryData(['dm-threads'], data);
       setThreads(data.threads);
     } catch {
       // ignore
@@ -325,15 +370,23 @@ export default function DMsPage() {
   };
 
   const fetchMessages = async (tId: string) => {
-    setLoadingMessages(true);
+    const cacheKey = ['dm-messages', tId];
+    const cached = queryClient.getQueryData<{ messages: DMMessageData[] }>(cacheKey);
+    if (cached) {
+      setMessages(cached.messages);
+      setLoadingMessages(false);
+    } else {
+      setLoadingMessages(true);
+    }
     try {
       const data = await getDMMessages(tId);
+      queryClient.setQueryData(cacheKey, data);
       setMessages(data.messages);
       if (user?._id) {
         socketRef.current?.emit('dm:mark_read', { threadId: tId, userId: user._id });
       }
     } catch {
-      setMessages([]);
+      if (!cached) setMessages([]);
     } finally {
       setLoadingMessages(false);
     }
@@ -496,39 +549,256 @@ export default function DMsPage() {
     }
   };
 
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file || !activeThreadId || uploading) return;
+  useEffect(() => {
+    function handleClickOutside(e: MouseEvent) {
+      if (attachMenuRef.current && !attachMenuRef.current.contains(e.target as Node)) {
+        setShowAttachMenu(false);
+      }
+    }
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
 
-    // Validate that the file is either an image or a PDF
-    const isImage = file.type.startsWith('image/');
-    const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
-    if (!isImage && !isPdf) {
-      toast('warning', 'Only image and PDF files are supported in direct messages.');
-      if (fileInputRef.current) fileInputRef.current.value = '';
+  const openFilePicker = (acceptType: string) => {
+    setShowAttachMenu(false);
+    if (fileInputRef.current) {
+      fileInputRef.current.accept = acceptType;
+      fileInputRef.current.click();
+    }
+  };
+
+  const handleFileSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !activeThreadId) return;
+    e.target.value = '';
+
+    const err = validateFile(file);
+    if (err) {
+      setUploadError(err);
+      setTimeout(() => setUploadError(null), 4000);
       return;
     }
 
-    setUploading(true);
+    const type = getAttachmentType(file);
+    if (type === 'image' || type === 'video') {
+      setPreviewFile({ file, previewUrl: URL.createObjectURL(file), type });
+    } else {
+      uploadAndSendFile(file);
+    }
+  };
+
+  const cancelPreview = () => {
+    if (previewFile) URL.revokeObjectURL(previewFile.previewUrl);
+    setPreviewFile(null);
+  };
+
+  const confirmPreview = () => {
+    if (previewFile) {
+      uploadAndSendFile(previewFile.file);
+      URL.revokeObjectURL(previewFile.previewUrl);
+      setPreviewFile(null);
+    }
+  };
+
+  const uploadAndSendFile = async (file: File) => {
+    if (!activeThreadId || sending) return;
+    setSending(true);
+    setUploadProgress(0);
     try {
-      const result = await uploadFile(file, 'prepsync/dms');
-      const attachmentType: 'image' | 'pdf' = isImage ? 'image' : 'pdf';
-      
-      const newMsg = await sendDMMessage(activeThreadId, `File Shared: ${file.name}`, [
-        {
-          url: result.url,
-          filename: result.filename,
-          filesize: result.filesize,
-          type: attachmentType,
-        },
-      ]);
-      setMessages((prev) => [...prev, newMsg]);
-    } catch (err) {
-      console.error('File upload/send failed:', err);
-      toast('error', 'Failed to send file. Please try again.');
+      const result = await uploadToCloudinary(file, setUploadProgress);
+      const attachment: DMAttachmentData = {
+        type: getAttachmentType(file),
+        url: result.url,
+        filename: file.name,
+        filesize: result.bytes,
+        mimeType: file.type,
+        duration: result.duration,
+      };
+      const newMsg = await sendDMMessage(
+        activeThreadId,
+        messageInput.trim(),
+        [attachment],
+        replyingTo || undefined,
+      );
+      setMessages((prev) => (prev.some((m) => m._id === newMsg._id) ? prev : [...prev, newMsg]));
+      setMessageInput('');
+      setReplyingTo(null);
+    } catch {
+      setUploadError('Failed to upload file');
+      setTimeout(() => setUploadError(null), 4000);
     } finally {
-      setUploading(false);
-      if (fileInputRef.current) fileInputRef.current.value = '';
+      setSending(false);
+      setUploadProgress(null);
+    }
+  };
+
+  const startRecording = async () => {
+    if (!activeThreadId) return;
+    if (!navigator.mediaDevices?.getUserMedia) {
+      toast('warning', 'Microphone requires HTTPS or localhost in this browser.');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const recorder = new MediaRecorder(stream, { mimeType: 'audio/webm;codecs=opus' });
+      recordingChunksRef.current = [];
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data.size > 0) recordingChunksRef.current.push(ev.data);
+      };
+
+      recorder.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const blob = new Blob(recordingChunksRef.current, { type: 'audio/webm' });
+        if (blob.size < 1000 || !activeThreadId) return;
+
+        setSending(true);
+        setUploadProgress(0);
+        try {
+          const result = await uploadToCloudinary(blob, setUploadProgress, 'voice-message.webm');
+          const attachment: DMAttachmentData = {
+            type: 'voice',
+            url: result.url,
+            filename: 'Voice message',
+            filesize: result.bytes,
+            mimeType: 'audio/webm',
+            duration: recordingDuration,
+          };
+          const newMsg = await sendDMVoiceMessage(activeThreadId, attachment);
+          setMessages((prev) => (prev.some((m) => m._id === newMsg._id) ? prev : [...prev, newMsg]));
+        } catch {
+          setUploadError('Failed to send voice message');
+          setTimeout(() => setUploadError(null), 4000);
+        } finally {
+          setSending(false);
+          setUploadProgress(null);
+          setRecordingDuration(0);
+        }
+      };
+
+      recorder.start(100);
+      mediaRecorderRef.current = recorder;
+      setIsRecording(true);
+      setRecordingDuration(0);
+      recordingTimerRef.current = setInterval(() => {
+        setRecordingDuration((d) => d + 1);
+      }, 1000);
+    } catch {
+      setUploadError('Microphone access denied');
+      setTimeout(() => setUploadError(null), 4000);
+    }
+  };
+
+  const stopRecording = () => {
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      mediaRecorderRef.current.stop();
+    }
+    setIsRecording(false);
+    if (recordingTimerRef.current) {
+      clearInterval(recordingTimerRef.current);
+      recordingTimerRef.current = null;
+    }
+  };
+
+  const cancelRecording = () => {
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      mediaRecorderRef.current.ondataavailable = null;
+      mediaRecorderRef.current.onstop = null;
+      mediaRecorderRef.current.stop();
+      mediaRecorderRef.current.stream?.getTracks().forEach((t) => t.stop());
+    }
+    recordingChunksRef.current = [];
+    setIsRecording(false);
+    setRecordingDuration(0);
+    if (recordingTimerRef.current) {
+      clearInterval(recordingTimerRef.current);
+      recordingTimerRef.current = null;
+    }
+  };
+
+  const formatRecDuration = (sec: number) => {
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return `${m}:${s.toString().padStart(2, '0')}`;
+  };
+
+  const renderAttachment = (att: DMAttachmentData, isMe: boolean) => {
+    switch (att.type) {
+      case 'image':
+        return (
+          <div className="dgp-media-image" onClick={() => setLightboxUrl(att.url)}>
+            <img src={att.url} alt={att.filename} loading="lazy" />
+          </div>
+        );
+
+      case 'video':
+        return (
+          <div className="dgp-media-video">
+            <video controls preload="metadata" playsInline>
+              <source src={att.url} type={att.mimeType || 'video/mp4'} />
+            </video>
+          </div>
+        );
+
+      case 'audio':
+        return (
+          <div className="dgp-media-audio">
+            <div className="dgp-audio-icon">🎵</div>
+            <div className="dgp-audio-body">
+              <p className="dgp-audio-name">{att.filename}</p>
+              <audio controls preload="metadata" style={{ width: '100%', height: 32 }}>
+                <source src={att.url} type={att.mimeType || 'audio/mpeg'} />
+              </audio>
+            </div>
+          </div>
+        );
+
+      case 'voice':
+        return (
+          <div className={clsx('dgp-media-voice', isMe && 'dgp-media-voice--me')}>
+            <div className="dgp-voice-icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
+                <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+              </svg>
+            </div>
+            <div className="dgp-voice-body">
+              <audio controls preload="metadata" style={{ width: '100%', height: 32 }}>
+                <source src={att.url} type={att.mimeType || 'audio/webm'} />
+              </audio>
+              {att.duration ? <span className="dgp-voice-dur">{formatRecDuration(Math.round(att.duration))}</span> : null}
+            </div>
+          </div>
+        );
+
+      case 'document':
+      case 'pdf':
+      default: {
+        const ext = att.filename.split('.').pop()?.toLowerCase() || '';
+        const icon = DOC_ICONS[ext] || '📄';
+        return (
+          <a
+            href={getFileDownloadUrl(att.url, att.filename)}
+            download={att.filename}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={clsx('dgp-media-doc', isMe && 'dgp-media-doc--me')}
+          >
+            <span className="dgp-doc-icon">{icon}</span>
+            <div className="dgp-doc-info text-left">
+              <p className="dgp-doc-name">{att.filename}</p>
+              <p className="dgp-doc-size">{formatFileSize(att.filesize)}</p>
+            </div>
+            <span className="dgp-doc-download">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="7 10 12 15 17 10" />
+                <line x1="12" y1="15" x2="12" y2="3" />
+              </svg>
+            </span>
+          </a>
+        );
+      }
     }
   };
 
@@ -594,9 +864,7 @@ export default function DMsPage() {
         </div>
         <div className="flex-1 overflow-y-auto">
           {loadingThreads ? (
-            <div className="p-4 text-center">
-              <div className="w-5 h-5 border-2 border-accent border-t-transparent rounded-full animate-spin mx-auto" />
-            </div>
+            <div className="min-h-[120px]" />
           ) : (() => {
             const q = threadSearch.trim().toLowerCase();
             const visibleThreads = q
@@ -778,7 +1046,7 @@ export default function DMsPage() {
             {/* Messages */}
             <div className="dgp-messages flex-1">
               {loadingMessages ? (
-                <div className="dgp-messages-empty"><div className="dgp-spinner" /></div>
+                <div className="dgp-messages-empty" />
               ) : messages.length === 0 ? (
                 <div className="dgp-messages-empty">
                   <div className="dgp-messages-empty-inner">
@@ -834,52 +1102,16 @@ export default function DMsPage() {
                             </div>
                           )}
 
-                          <p className={clsx('dgp-msg-text', isMe && 'dgp-msg-text--me')}>{msg.content}</p>
+                          {msg.content ? (
+                            <p className={clsx('dgp-msg-text', isMe && 'dgp-msg-text--me')}>{msg.content}</p>
+                          ) : null}
 
-                          {/* File attachments */}
+                          {/* File & Voice attachments */}
                           {msg.attachments && msg.attachments.length > 0 && (
                             <div className="mt-2 flex flex-col gap-2">
-                              {msg.attachments.map((att, idx) => {
-                                if (att.type === 'voice' || att.type === 'audio') {
-                                  return (
-                                    <div key={idx} className="mt-1">
-                                      <audio controls src={att.url} className="max-w-[260px] h-9" />
-                                    </div>
-                                  );
-                                }
-                                const isImage = att.type === 'image';
-                                return isImage ? (
-                                  <div 
-                                    key={idx} 
-                                    className="dgp-media-image mt-1" 
-                                    onClick={() => setLightboxUrl(att.url)}
-                                  >
-                                    <img src={att.url} alt={att.filename} loading="lazy" />
-                                  </div>
-                                ) : (
-                                  <a 
-                                    key={idx} 
-                                    href={getFileDownloadUrl(att.url, att.filename)} 
-                                    download={att.filename}
-                                    target="_blank" 
-                                    rel="noopener noreferrer" 
-                                    className={clsx('dgp-media-doc mt-1', isMe && 'dgp-media-doc--me')}
-                                  >
-                                    <span className="dgp-doc-icon">📄</span>
-                                    <div className="dgp-doc-info text-left">
-                                      <p className="dgp-doc-name">{att.filename}</p>
-                                      <p className="dgp-doc-size">{formatFileSize(att.filesize)}</p>
-                                    </div>
-                                    <span className="dgp-doc-download">
-                                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                                        <polyline points="7 10 12 15 17 10" />
-                                        <line x1="12" y1="15" x2="12" y2="3" />
-                                      </svg>
-                                    </span>
-                                  </a>
-                                );
-                              })}
+                              {msg.attachments.map((att, idx) => (
+                                <div key={idx}>{renderAttachment(att, isMe)}</div>
+                              ))}
                             </div>
                           )}
                           {/* WhatsApp Hover Reply Button inside the body */}
@@ -906,6 +1138,47 @@ export default function DMsPage() {
               <div ref={chatEndRef} />
             </div>
 
+            {/* Upload progress overlay */}
+            {uploadProgress !== null && (
+              <div className="dgp-upload-progress">
+                <div className="dgp-upload-bar" style={{ width: `${uploadProgress}%` }} />
+                <span className="dgp-upload-text">Uploading… {uploadProgress}%</span>
+              </div>
+            )}
+
+            {/* Upload error */}
+            {uploadError && (
+              <div className="dgp-upload-error">
+                <span>⚠️ {uploadError}</span>
+              </div>
+            )}
+
+            {/* File preview overlay */}
+            {previewFile && (
+              <div className="dgp-preview-overlay">
+                <div className="dgp-preview-content">
+                  <div className="dgp-preview-header">
+                    <span className="dgp-preview-title">Preview</span>
+                    <button onClick={cancelPreview} className="dgp-icon-btn">✕</button>
+                  </div>
+                  <div className="dgp-preview-body">
+                    {previewFile.type === 'image' ? (
+                      <img src={previewFile.previewUrl} alt="Preview" />
+                    ) : (
+                      <video src={previewFile.previewUrl} controls />
+                    )}
+                  </div>
+                  <div className="dgp-preview-footer">
+                    <span className="dgp-preview-name">{previewFile.file.name}</span>
+                    <span className="dgp-preview-size">{formatFileSize(previewFile.file.size)}</span>
+                    <div style={{ flex: 1 }} />
+                    <Button size="sm" variant="ghost" onClick={cancelPreview}>Cancel</Button>
+                    <Button size="sm" onClick={confirmPreview}>Send</Button>
+                  </div>
+                </div>
+              </div>
+            )}
+
             {replyingTo && (
               <div className="dgp-reply-bar">
                 <div className="dgp-reply-bar-content">
@@ -916,39 +1189,83 @@ export default function DMsPage() {
               </div>
             )}
 
-            {/* Input */}
-            <div className="bg-bg-surface border-t border-border-subtle p-3">
-              <div className="flex items-center gap-2">
-                <input
-                  type="file"
-                  className="hidden"
-                  ref={fileInputRef}
-                  onChange={handleFileUpload}
-                  accept="image/*,.pdf"
-                />
-                <button
-                  onClick={() => fileInputRef.current?.click()}
-                  disabled={uploading}
-                  className="w-9 h-9 rounded-full flex items-center justify-center text-text-muted hover:text-text-primary hover:bg-bg-overlay transition-colors shrink-0"
-                  title="Attach file"
-                >
-                  {uploading ? (
-                    <div className="w-4 h-4 border-2 border-text-muted border-t-transparent rounded-full animate-spin" />
+            {/* Rich Input Bar (matching Domain Groups) */}
+            <div className="dgp-input-bar">
+              <input ref={fileInputRef} type="file" hidden onChange={handleFileSelected} />
+
+              {isRecording ? (
+                <div className="dgp-recording-bar">
+                  <button onClick={cancelRecording} className="dgp-icon-btn dgp-recording-cancel" title="Cancel">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
+                    </svg>
+                  </button>
+                  <div className="dgp-recording-indicator">
+                    <span className="dgp-recording-dot" />
+                    <span className="dgp-recording-time">{formatRecDuration(recordingDuration)}</span>
+                    <span className="dgp-recording-label">Recording...</span>
+                  </div>
+                  <button onClick={stopRecording} className="dgp-recording-send" title="Send voice message">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <line x1="22" y1="2" x2="11" y2="13" />
+                      <polygon points="22 2 15 22 11 13 2 9 22 2" />
+                    </svg>
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <div className="dgp-attach-wrapper" ref={attachMenuRef}>
+                    <button onClick={() => setShowAttachMenu(!showAttachMenu)} className="dgp-icon-btn" title="Attach file">
+                      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <line x1="12" y1="5" x2="12" y2="19" />
+                        <line x1="5" y1="12" x2="19" y2="12" />
+                      </svg>
+                    </button>
+                    {showAttachMenu && (
+                      <div className="dgp-attach-menu">
+                        <button onClick={() => openFilePicker(FILE_ACCEPT.image)} className="dgp-attach-option">
+                          <span className="dgp-attach-icon" style={{ backgroundColor: 'rgba(16,185,129,0.15)', color: '#10B981' }}>📷</span>
+                          <span>Image</span>
+                        </button>
+                        <button onClick={() => openFilePicker(FILE_ACCEPT.video)} className="dgp-attach-option">
+                          <span className="dgp-attach-icon" style={{ backgroundColor: 'rgba(124,58,237,0.15)', color: '#7C3AED' }}>🎥</span>
+                          <span>Video</span>
+                        </button>
+                        <button onClick={() => openFilePicker(FILE_ACCEPT.audio)} className="dgp-attach-option">
+                          <span className="dgp-attach-icon" style={{ backgroundColor: 'rgba(245,158,11,0.15)', color: '#F59E0B' }}>🎵</span>
+                          <span>Audio</span>
+                        </button>
+                        <button onClick={() => openFilePicker(FILE_ACCEPT.document)} className="dgp-attach-option">
+                          <span className="dgp-attach-icon" style={{ backgroundColor: 'rgba(14,165,233,0.15)', color: '#0EA5E9' }}>📄</span>
+                          <span>Document</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  <input
+                    value={messageInput}
+                    onChange={(e) => setMessageInput(e.target.value)}
+                    onKeyDown={handleKeyDown}
+                    placeholder="Type a message..."
+                    className="dgp-chat-input"
+                    disabled={sending}
+                  />
+
+                  {messageInput.trim() ? (
+                    <Button size="sm" onClick={handleSend} disabled={sending}>Send</Button>
                   ) : (
-                    '📎'
+                    <button onClick={startRecording} className="dgp-voice-btn" title="Record voice message" disabled={sending}>
+                      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
+                        <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                        <line x1="12" y1="19" x2="12" y2="23" />
+                        <line x1="8" y1="23" x2="16" y2="23" />
+                      </svg>
+                    </button>
                   )}
-                </button>
-                <input
-                  value={messageInput}
-                  onChange={(e) => setMessageInput(e.target.value)}
-                  onKeyDown={handleKeyDown}
-                  placeholder="Type a message..."
-                  className="flex-1 bg-bg-base border border-border-subtle rounded-full px-4 py-2.5 text-body font-sans text-text-primary focus:outline-none focus:border-accent placeholder:text-text-muted"
-                />
-                <Button size="sm" onClick={handleSend} disabled={!messageInput.trim() || sending}>
-                  Send
-                </Button>
-              </div>
+                </>
+              )}
             </div>
           </>
         )}

@@ -1,7 +1,6 @@
 import { useEffect, type ReactNode } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { useAuthStore } from '@/stores/authStore';
-import { Spinner } from '@/components/ui';
 
 interface AuthGuardProps {
   children: ReactNode;
@@ -19,13 +18,9 @@ export default function AuthGuard({ children, requireOnboarding = false }: AuthG
     }
   }, [isAuthenticated, isLoading, refreshAuth]);
 
-  // Show loading state
+  // Keep transition clean while session hydrates without flashing a spinner
   if (isLoading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-bg-base">
-        <Spinner size="lg" />
-      </div>
-    );
+    return <div className="min-h-screen bg-bg-base" />;
   }
 
   // Not authenticated

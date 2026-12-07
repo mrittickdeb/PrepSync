@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { Suspense, lazy, useState, useEffect, useRef, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { Button } from '@/components/ui';
 import { clsx } from 'clsx';
@@ -23,10 +23,15 @@ import {
   FILE_ACCEPT,
 } from '@/services/upload.service';
 import { createDMThread } from '@/services/dm.service';
+import { queryClient } from '@/lib/queryClient';
 import { useAuthStore } from '@/stores/authStore';
 import { connectSocket } from '@/services/socket';
-import StudyLounge from './StudyLounge';
-import GroupCall from './GroupCall';
+
+const loadStudyLounge = () => import('./StudyLounge');
+const loadGroupCall = () => import('./GroupCall');
+
+const StudyLounge = lazy(loadStudyLounge);
+const GroupCall = lazy(loadGroupCall);
 
 const GROUP_COLORS: Record<string, string> = {
   dsa: '#7C3AED',
@@ -64,11 +69,16 @@ export default function DomainGroupsPage() {
   const navigate = useNavigate();
   const user = useAuthStore((s) => s.user);
 
-  const [groups, setGroups] = useState<GroupInfo[]>([]);
+  const initialGroupsCache = queryClient.getQueryData<{ groups: GroupInfo[] }>(['groups-list']);
   const [activeGroup, setActiveGroup] = useState<string>(groupId || 'dsa');
-  const [messages, setMessages] = useState<GroupMessageData[]>([]);
-  const [loadingGroups, setLoadingGroups] = useState(true);
-  const [loadingMessages, setLoadingMessages] = useState(false);
+  const initialMsgsCache = queryClient.getQueryData<{ messages: GroupMessageData[] }>([
+    'group-messages',
+    groupId || 'dsa',
+  ]);
+  const [groups, setGroups] = useState<GroupInfo[]>(initialGroupsCache?.groups || []);
+  const [messages, setMessages] = useState<GroupMessageData[]>(initialMsgsCache?.messages || []);
+  const [loadingGroups, setLoadingGroups] = useState(!initialGroupsCache);
+  const [loadingMessages, setLoadingMessages] = useState(!initialMsgsCache);
   const [messageInput, setMessageInput] = useState('');
   const [sending, setSending] = useState(false);
   const [showPollForm, setShowPollForm] = useState(false);
@@ -223,8 +233,14 @@ export default function DomainGroupsPage() {
   }, [showAttachMenu]);
 
   const fetchGroups = async () => {
+    const cached = queryClient.getQueryData<{ groups: GroupInfo[] }>(['groups-list']);
+    if (cached) {
+      setGroups(cached.groups);
+      setLoadingGroups(false);
+    }
     try {
       const data = await listGroups();
+      queryClient.setQueryData(['groups-list'], data);
       setGroups(data.groups);
     } catch {
       // ignore
@@ -234,12 +250,20 @@ export default function DomainGroupsPage() {
   };
 
   const fetchMessages = async (gId: string) => {
-    setLoadingMessages(true);
+    const cacheKey = ['group-messages', gId];
+    const cached = queryClient.getQueryData<{ messages: GroupMessageData[] }>(cacheKey);
+    if (cached) {
+      setMessages(cached.messages);
+      setLoadingMessages(false);
+    } else {
+      setLoadingMessages(true);
+    }
     try {
       const data = await getGroupMessages(gId);
+      queryClient.setQueryData(cacheKey, data);
       setMessages(data.messages);
     } catch {
-      setMessages([]);
+      if (!cached) setMessages([]);
     } finally {
       setLoadingMessages(false);
     }
@@ -639,7 +663,7 @@ export default function DomainGroupsPage() {
               </div>
             </button>
           ))}
-          {loadingGroups && <div className="dgp-loading"><div className="dgp-spinner" /></div>}
+          {loadingGroups ? <div className="min-h-[120px]" /> : null}
         </div>
       </div>
 
@@ -692,8 +716,22 @@ export default function DomainGroupsPage() {
 
           <div className="dgp-header-tabs">
             <button className={clsx('dgp-tab', mainView === 'chat' && 'dgp-tab--active')} onClick={() => setMainView('chat')}>Chat</button>
-            <button className={clsx('dgp-tab', mainView === 'lounge' && 'dgp-tab--active')} onClick={() => setMainView('lounge')}>Study Lounge</button>
-            <button className={clsx('dgp-tab dgp-tab--call', mainView === 'call' && 'dgp-tab--active')} onClick={() => setMainView('call')}>
+            <button
+              className={clsx('dgp-tab', mainView === 'lounge' && 'dgp-tab--active')}
+              onMouseEnter={() => {
+                loadStudyLounge();
+              }}
+              onClick={() => setMainView('lounge')}
+            >
+              Study Lounge
+            </button>
+            <button
+              className={clsx('dgp-tab dgp-tab--call', mainView === 'call' && 'dgp-tab--active')}
+              onMouseEnter={() => {
+                loadGroupCall();
+              }}
+              onClick={() => setMainView('call')}
+            >
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M15.05 5A5 5 0 0 1 19 8.95M15.05 1A9 9 0 0 1 23 8.94M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.362 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.338 1.85.573 2.81.7A2 2 0 0 1 22 16.92z" />
               </svg>
@@ -704,20 +742,26 @@ export default function DomainGroupsPage() {
 
         {/* Dynamic Content */}
         {mainView === 'lounge' ? (
-          <div className="dgp-content"><StudyLounge groupId={activeGroup} /></div>
+          <div className="dgp-content">
+            <Suspense fallback={null}>
+              <StudyLounge groupId={activeGroup} />
+            </Suspense>
+          </div>
         ) : mainView === 'call' ? (
           <div className="dgp-content dgp-content--call">
-            <GroupCall 
-              roomName={`group-${activeGroup}`} 
-              onLeave={() => setMainView('chat')} 
-            />
+            <Suspense fallback={null}>
+              <GroupCall 
+                roomName={`group-${activeGroup}`} 
+                onLeave={() => setMainView('chat')} 
+              />
+            </Suspense>
           </div>
         ) : (
           <>
             {/* Messages */}
             <div className="dgp-messages">
               {loadingMessages ? (
-                <div className="dgp-messages-empty"><div className="dgp-spinner" /></div>
+                <div className="dgp-messages-empty" />
               ) : messages.length === 0 ? (
                 <div className="dgp-messages-empty">
                   <div className="dgp-messages-empty-inner">

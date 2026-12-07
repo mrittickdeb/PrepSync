@@ -1,9 +1,9 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import PageWrapper from '@/components/layout/PageWrapper';
-import Spinner from '@/components/ui/Spinner';
 import Avatar from '@/components/ui/Avatar';
 import { useToast } from '@/components/ui/Toast';
+import { queryClient } from '@/lib/queryClient';
 import {
   COMMUNITY_ACCENT_COLORS,
   COMMUNITY_CATEGORIES,
@@ -24,10 +24,17 @@ export default function CommunityDetailPage() {
   const currentUser = useAuthStore((s) => s.user);
   const { toast } = useToast();
 
-  const [community, setCommunity] = useState<CommunityInfo | null>(null);
-  const [posts, setPosts] = useState<PostInfo[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [loadingPosts, setLoadingPosts] = useState(true);
+  const cachedCommunity = communityId
+    ? queryClient.getQueryData<CommunityInfo>(['community-detail', communityId])
+    : undefined;
+  const cachedPosts = communityId
+    ? queryClient.getQueryData<PostInfo[]>(['community-posts', communityId, 'discussion', 'latest', ''])
+    : undefined;
+
+  const [community, setCommunity] = useState<CommunityInfo | null>(cachedCommunity || null);
+  const [posts, setPosts] = useState<PostInfo[]>(cachedPosts || []);
+  const [loading, setLoading] = useState(!cachedCommunity);
+  const [loadingPosts, setLoadingPosts] = useState(!cachedPosts);
 
   const [activeTab, setActiveTab] = useState<CommunityTab>('discussion');
   const [sortBy, setSortBy] = useState<'latest' | 'top'>('latest');
@@ -51,9 +58,16 @@ export default function CommunityDetailPage() {
 
   const fetchCommunityDetails = useCallback(async () => {
     if (!communityId) return;
-    try {
+    const cached = queryClient.getQueryData<CommunityInfo>(['community-detail', communityId]);
+    if (cached) {
+      setCommunity(cached);
+      setLoading(false);
+    } else {
       setLoading(true);
+    }
+    try {
       const data = await communityService.getCommunityDetails(communityId);
+      queryClient.setQueryData(['community-detail', communityId], data);
       setCommunity(data);
     } catch (error) {
       console.error('Error fetching community details:', error);
@@ -64,13 +78,21 @@ export default function CommunityDetailPage() {
 
   const fetchCommunityPosts = useCallback(async () => {
     if (!communityId || activeTab === 'members') return;
-    try {
+    const cacheKey = ['community-posts', communityId, activeTab, sortBy, appliedSearch];
+    const cached = queryClient.getQueryData<PostInfo[]>(cacheKey);
+    if (cached) {
+      setPosts(cached);
+      setLoadingPosts(false);
+    } else if (posts.length === 0) {
       setLoadingPosts(true);
+    }
+    try {
       const data = await communityService.getCommunityPosts(communityId, {
         sort: sortBy,
         tab: activeTab === 'media' ? 'media' : 'all',
         q: appliedSearch,
       });
+      queryClient.setQueryData(cacheKey, data);
       setPosts(data);
       if (currentUser?._id) {
         const next = new Set<string>();
@@ -81,7 +103,7 @@ export default function CommunityDetailPage() {
       }
     } catch (error) {
       console.error('Error fetching community posts:', error);
-      toast('error', 'Failed to load community posts.');
+      if (!cached) toast('error', 'Failed to load community posts.');
     } finally {
       setLoadingPosts(false);
     }
@@ -162,11 +184,7 @@ export default function CommunityDetailPage() {
   };
 
   if (loading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-bg-base">
-        <Spinner size="lg" />
-      </div>
-    );
+    return <div className="min-h-[60vh]" />;
   }
 
   if (!community) {
@@ -462,9 +480,7 @@ export default function CommunityDetailPage() {
                 )}
 
                 {loadingPosts ? (
-                  <div className="flex items-center justify-center py-14">
-                    <Spinner size="lg" />
-                  </div>
+                  <div className="min-h-[220px]" />
                 ) : posts.length === 0 ? (
                   <div className="bg-bg-surface border border-border-subtle rounded-xl p-12 text-center flex flex-col gap-2">
                     <p className="text-heading text-text-primary font-sans font-semibold">

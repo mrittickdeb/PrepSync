@@ -3,6 +3,7 @@ import { NavLink, useLocation } from 'react-router-dom';
 import { clsx } from 'clsx';
 import Avatar from '../ui/Avatar';
 import Button from '../ui/Button';
+import { prefetchRoute } from '@/routes';
 
 interface SidebarProps {
   userName?: string;
@@ -206,6 +207,9 @@ export default function Sidebar({
               <li key={item.path}>
                 <NavLink
                   to={item.path}
+                  onMouseEnter={() => prefetchRoute(item.path)}
+                  onFocus={() => prefetchRoute(item.path)}
+                  onTouchStart={() => prefetchRoute(item.path)}
                   className={clsx(
                     'flex items-center gap-3 px-3 py-[10px] rounded-md text-body font-sans transition-colors duration-150 relative',
                     isActive
@@ -231,6 +235,9 @@ export default function Sidebar({
       <div className={clsx('px-3 pb-2', collapsed && 'px-2')}>
         <NavLink
           to="/community/feed"
+          onMouseEnter={() => prefetchRoute('/community/feed')}
+          onFocus={() => prefetchRoute('/community/feed')}
+          onTouchStart={() => prefetchRoute('/community/feed')}
           className={clsx(
             'flex items-center gap-3 px-3 py-[10px] rounded-md text-caption font-sans border border-accent/20 hover:border-accent hover:bg-accent-dim text-accent transition-colors duration-150',
             collapsed && 'justify-center px-0'

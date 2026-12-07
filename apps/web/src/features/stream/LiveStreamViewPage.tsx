@@ -12,7 +12,6 @@ import { Track } from 'livekit-client';
 import { useState, useEffect, useRef } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import PageWrapper from '@/components/layout/PageWrapper';
-import Spinner from '@/components/ui/Spinner';
 import Avatar from '@/components/ui/Avatar';
 import { useToast } from '@/components/ui/Toast';
 import { streamService, StreamInfo } from '@/services/stream.service';
@@ -144,11 +143,7 @@ export default function LiveStreamViewPage() {
   const isHost = Boolean(stream && currentUser && stream.host._id === currentUser._id);
 
   if (loading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-bg-base">
-        <Spinner size="lg" />
-      </div>
-    );
+    return <div className="min-h-screen bg-bg-base" />;
   }
 
   if (!stream) {
@@ -200,8 +195,7 @@ export default function LiveStreamViewPage() {
 
   if (tokenLoading || !token) {
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center bg-bg-base gap-4">
-        <Spinner size="lg" />
+      <div className="min-h-screen flex flex-col items-center justify-center bg-bg-base gap-2">
         <p className="text-caption text-text-secondary font-sans">Connecting to broadcast studio...</p>
       </div>
     );

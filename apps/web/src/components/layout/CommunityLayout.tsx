@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { Suspense, useState, useEffect } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import CommunitySidebar from './CommunitySidebar';
 import TopBar from './TopBar';
@@ -6,6 +6,7 @@ import { useAuthStore } from '@/stores/authStore';
 import { useNotificationStore } from '@/stores/notificationStore';
 import { useThemeStore } from '@/stores/themeStore';
 import { connectSocket, disconnectSocket } from '@/services/socket';
+import { prefetchCoreRoutes } from '@/routes';
 
 const COMMUNITY_PAGE_TITLES: Record<string, string> = {
   '/community/feed': 'Feed',
@@ -40,6 +41,7 @@ export default function CommunityLayout() {
 
   useEffect(() => {
     if (user?._id) {
+      prefetchCoreRoutes();
       const fetchNotifications = useNotificationStore.getState().fetchNotifications;
       const initSocket = useNotificationStore.getState().initSocket;
 
@@ -100,7 +102,9 @@ export default function CommunityLayout() {
           onLogout={handleLogout}
           onMenuClick={isMobile ? () => setMobileMenuOpen(true) : undefined}
         />
-        <Outlet />
+        <Suspense fallback={null}>
+          <Outlet />
+        </Suspense>
       </div>
     </div>
   );

@@ -2,8 +2,8 @@ import { useState, useEffect, useCallback } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import PageWrapper from '@/components/layout/PageWrapper';
 import Avatar from '@/components/ui/Avatar';
-import Spinner from '@/components/ui/Spinner';
 import { useToast } from '@/components/ui/Toast';
+import { queryClient } from '@/lib/queryClient';
 import {
   FeedTab,
   PostInfo,
@@ -30,10 +30,16 @@ export default function SocialFeedPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const highlightedPostId = searchParams.get('post');
 
-  const [posts, setPosts] = useState<PostInfo[]>([]);
-  const [hasMore, setHasMore] = useState(false);
+  const initialCache = !highlightedPostId
+    ? queryClient.getQueryData<[{ posts: PostInfo[]; hasMore: boolean }, SuggestionInfo[], TrendingHashtag[]]>([
+        'feed-initial',
+      ])
+    : undefined;
+
+  const [posts, setPosts] = useState<PostInfo[]>(initialCache?.[0]?.posts || []);
+  const [hasMore, setHasMore] = useState(initialCache?.[0]?.hasMore || false);
   const [page, setPage] = useState(1);
-  const [loadingPosts, setLoadingPosts] = useState(true);
+  const [loadingPosts, setLoadingPosts] = useState(!initialCache);
   const [loadingMore, setLoadingMore] = useState(false);
 
   const [activeTab, setActiveTab] = useState<FeedTab>('foryou');
@@ -42,8 +48,8 @@ export default function SocialFeedPage() {
   const [searchInput, setSearchInput] = useState('');
   const [appliedSearch, setAppliedSearch] = useState('');
 
-  const [suggestions, setSuggestions] = useState<SuggestionInfo[]>([]);
-  const [trending, setTrending] = useState<TrendingHashtag[]>([]);
+  const [suggestions, setSuggestions] = useState<SuggestionInfo[]>(initialCache?.[1] || []);
+  const [trending, setTrending] = useState<TrendingHashtag[]>(initialCache?.[2] || []);
   const [followingIds, setFollowingIds] = useState<Set<string>>(new Set());
 
   // Modals
@@ -70,15 +76,34 @@ export default function SocialFeedPage() {
 
   const fetchFeed = useCallback(
     async (pageToLoad = 1, append = false) => {
+      const feedCacheKey = ['feed-tab', activeTab, selectedCategory, appliedSearch, hashtagFilter || ''];
+      const isDefaultFirstPage =
+        pageToLoad === 1 &&
+        !append &&
+        activeTab === 'foryou' &&
+        selectedCategory === 'All' &&
+        !appliedSearch &&
+        !hashtagFilter &&
+        !highlightedPostId;
+      const tabCached =
+        pageToLoad === 1 && !append && !highlightedPostId
+          ? queryClient.getQueryData<{ posts: PostInfo[]; hasMore: boolean }>(feedCacheKey)
+          : undefined;
+
       try {
         if (append) {
           setLoadingMore(true);
-        } else {
-          setLoadingPosts(true);
+        } else if (tabCached) {
+          setPosts(tabCached.posts);
+          setHasMore(tabCached.hasMore);
+          setLoadingPosts(false);
+        } else if (!initialCache || !isDefaultFirstPage) {
+          setLoadingPosts(posts.length === 0);
         }
 
         if (hashtagFilter) {
           const hashtagPosts = await socialService.getPostsByHashtag(hashtagFilter);
+          queryClient.setQueryData(feedCacheKey, { posts: hashtagPosts, hasMore: false });
           setPosts(hashtagPosts);
           setHasMore(false);
           syncFollowingFromSuggestions(suggestions, hashtagPosts);
@@ -109,6 +134,13 @@ export default function SocialFeedPage() {
           }
         }
 
+        if (pageToLoad === 1 && !highlightedPostId) {
+          queryClient.setQueryData(feedCacheKey, { posts: mergedPosts, hasMore: feedRes.hasMore });
+        }
+        if (isDefaultFirstPage) {
+          queryClient.setQueryData(['feed-initial'], [feedRes, suggestionsData, trendingData]);
+        }
+
         setPosts(mergedPosts);
         setHasMore(feedRes.hasMore);
         setPage(pageToLoad);
@@ -122,7 +154,7 @@ export default function SocialFeedPage() {
         }
       } catch (error) {
         console.error('Error fetching feed:', error);
-        toast('error', 'Failed to load feed.');
+        if (!tabCached) toast('error', 'Failed to load feed.');
       } finally {
         setLoadingPosts(false);
         setLoadingMore(false);
@@ -312,9 +344,7 @@ export default function SocialFeedPage() {
 
           {/* Timeline List */}
           {loadingPosts ? (
-            <div className="flex items-center justify-center py-16">
-              <Spinner size="lg" />
-            </div>
+            <div className="min-h-[260px]" />
           ) : posts.length === 0 ? (
             <div className="bg-bg-surface border border-border-subtle rounded-xl p-12 text-center flex flex-col items-center gap-2">
               <p className="text-heading text-text-primary font-sans font-semibold">

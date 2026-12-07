@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { clsx } from 'clsx';
 
 type AvatarSize = 'sm' | 'md' | 'lg';
@@ -46,13 +47,22 @@ export default function Avatar({
 }: AvatarProps) {
   const styles = sizeStyles[size];
   const bgColor = getColor(colorSeed || name);
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [imageUrl]);
 
   return (
     <div className={clsx('relative inline-flex shrink-0', className)}>
-      {imageUrl ? (
+      {imageUrl && !imgFailed ? (
         <img
           src={imageUrl}
           alt={name}
+          loading="lazy"
+          decoding="async"
+          referrerPolicy="no-referrer"
+          onError={() => setImgFailed(true)}
           className={clsx(styles.container, 'rounded-full object-cover')}
         />
       ) : (

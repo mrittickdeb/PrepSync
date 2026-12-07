@@ -3,7 +3,6 @@ import {
   ActivityIndicator,
   Alert,
   FlatList,
-  Image,
   Keyboard,
   Linking,
   Modal,
@@ -17,6 +16,7 @@ import {
 import * as Haptics from 'expo-haptics';
 import * as WebBrowser from 'expo-web-browser';
 import Screen from '@/components/Screen';
+import SmartImage from '@/components/SmartImage';
 import VoicePlayer from '@/components/VoicePlayer';
 import {
   CameraIcon,
@@ -30,8 +30,11 @@ import {
 import { useVoiceRecorder } from '@/hooks/useVoiceRecorder';
 import {
   capturePhotoFromCamera,
+  pickAnyDocument,
+  pickAudioDocument,
   pickImageFromLibrary,
-  pickPdfDocument,
+  pickVideoFromLibrary,
+  recordVideoFromCamera,
   type PickedMedia,
 } from '@/services/mediaPicker';
 import { uploadMobileMedia } from '@/services/upload';
@@ -47,10 +50,11 @@ interface ThreadSummary {
 }
 
 interface DMAttachment {
-  type: 'image' | 'pdf' | 'audio' | 'voice' | 'video';
+  type: 'image' | 'video' | 'audio' | 'document' | 'pdf' | 'voice';
   url: string;
   filename: string;
   filesize: number;
+  mimeType?: string;
   duration?: number;
 }
 
@@ -351,30 +355,49 @@ export default function DMsScreen({ navigation, route }: { navigation: any; rout
     }
   };
 
+  const pickAndSendFromModal = async (picker: () => Promise<PickedMedia | null>) => {
+    setAttachOpen(false);
+    await new Promise((r) => setTimeout(r, 150));
+    try {
+      const media = await picker();
+      await uploadAndSendFile(media);
+    } catch (err: any) {
+      Alert.alert('Picker Error', err?.message || 'Could not open media picker.');
+    }
+  };
+
   const uploadAndSendFile = async (media: PickedMedia | null) => {
     setAttachOpen(false);
     if (!media || !activeThread) return;
     setUploading(true);
     try {
+      const resourceType: 'image' | 'video' | 'raw' =
+        media.kind === 'image'
+          ? 'image'
+          : media.kind === 'video' || media.kind === 'audio'
+            ? 'video'
+            : 'raw';
       const uploaded = await uploadMobileMedia({
         uri: media.uri,
         mimeType: media.mimeType,
         filename: media.filename,
         folder: 'prepsync/dms',
-        resourceType: media.kind === 'image' ? 'image' : 'raw',
+        resourceType,
       });
 
       const { data } = await api.post<MessageItem>(
         `/dms/${activeThread.threadId}/messages`,
         {
           type: 'file',
-          content: media.kind === 'image' ? '' : media.filename,
+          content: media.kind === 'image' || media.kind === 'video' ? '' : media.filename,
           attachments: [
             {
               type: media.kind,
               url: uploaded.url,
               filename: media.filename,
               filesize: uploaded.bytes || 1,
+              mimeType: media.mimeType,
+              duration: media.durationSec ?? uploaded.duration,
             },
           ],
         },
@@ -595,7 +618,21 @@ export default function DMsScreen({ navigation, route }: { navigation: any; rout
                   if (att.type === 'image') {
                     return (
                       <Pressable key={idx} onPress={() => setPreviewImage(att.url)}>
-                        <Image source={{ uri: att.url }} style={styles.msgImage} />
+                        <SmartImage uri={att.url} style={styles.msgImage} />
+                      </Pressable>
+                    );
+                  }
+                  if (att.type === 'video') {
+                    return (
+                      <Pressable
+                        key={idx}
+                        onPress={() => Linking.openURL(att.url)}
+                        style={styles.pdfBadge}
+                      >
+                        <Text style={styles.pdfText}>
+                          🎬 {att.filename || 'Video clip'}
+                          {att.duration ? ` (${Math.round(att.duration)}s)` : ''} · Tap to play
+                        </Text>
                       </Pressable>
                     );
                   }
@@ -718,25 +755,46 @@ export default function DMsScreen({ navigation, route }: { navigation: any; rout
             <View style={styles.sheetCard}>
               <Text style={styles.sheetTitle}>Share in Chat</Text>
               <Pressable
-                onPress={async () => uploadAndSendFile(await capturePhotoFromCamera())}
+                onPress={() => pickAndSendFromModal(capturePhotoFromCamera)}
                 style={styles.sheetItem}
               >
                 <CameraIcon color={COLORS.accent} size={20} />
                 <Text style={styles.sheetItemText}>Take Photo (Camera)</Text>
               </Pressable>
               <Pressable
-                onPress={async () => uploadAndSendFile(await pickImageFromLibrary())}
+                onPress={() => pickAndSendFromModal(pickImageFromLibrary)}
                 style={styles.sheetItem}
               >
                 <ImageIcon color={COLORS.purple} size={20} />
                 <Text style={styles.sheetItemText}>Photo Library</Text>
               </Pressable>
               <Pressable
-                onPress={async () => uploadAndSendFile(await pickPdfDocument())}
+                onPress={() => pickAndSendFromModal(recordVideoFromCamera)}
+                style={styles.sheetItem}
+              >
+                <VideoIcon color={COLORS.warning} size={20} />
+                <Text style={styles.sheetItemText}>Record Video (Camera)</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => pickAndSendFromModal(pickVideoFromLibrary)}
+                style={styles.sheetItem}
+              >
+                <VideoIcon color={COLORS.accent} size={20} />
+                <Text style={styles.sheetItemText}>Video Library</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => pickAndSendFromModal(pickAudioDocument)}
+                style={styles.sheetItem}
+              >
+                <MicIcon color={COLORS.warning} size={20} />
+                <Text style={styles.sheetItemText}>Audio File</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => pickAndSendFromModal(pickAnyDocument)}
                 style={styles.sheetItem}
               >
                 <PaperclipIcon color={COLORS.success} size={20} />
-                <Text style={styles.sheetItemText}>PDF Document</Text>
+                <Text style={styles.sheetItemText}>Document / Any File</Text>
               </Pressable>
             </View>
           </Pressable>
@@ -768,7 +826,7 @@ export default function DMsScreen({ navigation, route }: { navigation: any; rout
         <Modal visible={Boolean(previewImage)} transparent onRequestClose={() => setPreviewImage(null)}>
           <Pressable style={styles.lightboxBackdrop} onPress={() => setPreviewImage(null)}>
             {previewImage ? (
-              <Image source={{ uri: previewImage }} style={styles.lightboxImg} resizeMode="contain" />
+              <SmartImage uri={previewImage} style={styles.lightboxImg} resizeMode="contain" />
             ) : null}
           </Pressable>
         </Modal>

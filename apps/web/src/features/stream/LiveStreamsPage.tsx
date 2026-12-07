@@ -1,9 +1,9 @@
 import { useState, useEffect, useCallback } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import PageWrapper from '@/components/layout/PageWrapper';
-import Spinner from '@/components/ui/Spinner';
 import Avatar from '@/components/ui/Avatar';
 import { useToast } from '@/components/ui/Toast';
+import { queryClient } from '@/lib/queryClient';
 import { STREAM_CATEGORIES, StreamInfo, streamService } from '@/services/stream.service';
 import PeerProfileModal from '@/features/feed/PeerProfileModal';
 import { formatCompactCount, formatRelativeTime } from '@/features/feed/feedUtils';
@@ -14,8 +14,9 @@ export default function LiveStreamsPage() {
   const currentUser = useAuthStore((s) => s.user);
   const { toast } = useToast();
 
-  const [streams, setStreams] = useState<StreamInfo[]>([]);
-  const [loading, setLoading] = useState(true);
+  const initialCache = queryClient.getQueryData<StreamInfo[]>(['live-streams', '', 'All', 'live']);
+  const [streams, setStreams] = useState<StreamInfo[]>(initialCache || []);
+  const [loading, setLoading] = useState(!initialCache);
   const [statusTab, setStatusTab] = useState<'live' | 'ended'>('live');
   const [searchInput, setSearchInput] = useState('');
   const [appliedSearch, setAppliedSearch] = useState('');
@@ -31,17 +32,25 @@ export default function LiveStreamsPage() {
   const [submitting, setSubmitting] = useState(false);
 
   const fetchStreams = useCallback(async () => {
-    try {
+    const cacheKey = ['live-streams', appliedSearch, selectedCategory, statusTab];
+    const cached = queryClient.getQueryData<StreamInfo[]>(cacheKey);
+    if (cached) {
+      setStreams(cached);
+      setLoading(false);
+    } else if (streams.length === 0) {
       setLoading(true);
+    }
+    try {
       const data = await streamService.listActiveStreams(
         appliedSearch,
         selectedCategory,
         statusTab,
       );
+      queryClient.setQueryData(cacheKey, data);
       setStreams(data);
     } catch (error) {
       console.error('Error fetching streams:', error);
-      toast('error', 'Failed to load live streams.');
+      if (!cached) toast('error', 'Failed to load live streams.');
     } finally {
       setLoading(false);
     }
@@ -212,9 +221,7 @@ export default function LiveStreamsPage() {
 
         {/* Content */}
         {loading ? (
-          <div className="flex items-center justify-center py-20">
-            <Spinner size="lg" />
-          </div>
+          <div className="min-h-[260px]" />
         ) : streams.length === 0 ? (
           <div className="bg-bg-surface border border-border-subtle rounded-2xl p-14 text-center flex flex-col items-center gap-3">
             <p className="text-heading text-text-primary font-sans font-semibold">

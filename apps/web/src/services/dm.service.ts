@@ -27,19 +27,22 @@ export interface DMThreadData {
   lastMessagePreview: string;
 }
 
+export interface DMAttachmentData {
+  url: string;
+  filename: string;
+  filesize: number;
+  type: 'image' | 'video' | 'audio' | 'document' | 'pdf' | 'voice';
+  mimeType?: string;
+  duration?: number;
+}
+
 export interface DMMessageData {
   _id: string;
   threadId: string;
   senderId: { _id: string; name: string; prepId?: string; avatarUrl?: string };
   content?: string;
   type: 'text' | 'file' | 'voice' | 'system';
-  attachments?: {
-    url: string;
-    filename: string;
-    filesize: number;
-    type: 'image' | 'pdf' | 'audio' | 'voice' | 'video';
-    duration?: number;
-  }[];
+  attachments?: DMAttachmentData[];
   readBy?: string[];
   replyTo?: {
     messageId: string;
@@ -85,20 +88,22 @@ export async function getDMMessages(
 export async function sendDMMessage(
   threadId: string,
   content: string,
-  attachments?: {
-    url: string;
-    filename: string;
-    filesize: number;
-    type: 'image' | 'pdf' | 'audio' | 'voice' | 'video';
-    duration?: number;
-  }[],
+  attachments?: DMAttachmentData[],
   replyTo?: { messageId: string; senderName: string; content: string },
+  messageType?: 'text' | 'file' | 'voice',
 ): Promise<DMMessageData> {
   const { data } = await api.post(`/dms/${threadId}/messages`, {
     content,
-    type: attachments?.length ? 'file' : 'text',
+    type: messageType || (attachments?.length ? 'file' : 'text'),
     attachments,
     replyTo,
   });
   return data;
+}
+
+export async function sendDMVoiceMessage(
+  threadId: string,
+  attachment: DMAttachmentData,
+): Promise<DMMessageData> {
+  return sendDMMessage(threadId, '', [attachment], undefined, 'voice');
 }

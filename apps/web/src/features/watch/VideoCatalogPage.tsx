@@ -1,9 +1,9 @@
 import { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import PageWrapper from '@/components/layout/PageWrapper';
-import Spinner from '@/components/ui/Spinner';
 import Avatar from '@/components/ui/Avatar';
 import { useToast } from '@/components/ui/Toast';
+import { queryClient } from '@/lib/queryClient';
 import {
   VideoFeedTab,
   VideoInfo,
@@ -27,8 +27,9 @@ export default function VideoCatalogPage() {
   const currentUser = useAuthStore((s) => s.user);
   const { toast } = useToast();
 
-  const [videos, setVideos] = useState<VideoInfo[]>([]);
-  const [loading, setLoading] = useState(true);
+  const initialCache = queryClient.getQueryData<VideoInfo[]>(['watch-videos', '', 'All', 'latest', 'all']);
+  const [videos, setVideos] = useState<VideoInfo[]>(initialCache || []);
+  const [loading, setLoading] = useState(!initialCache);
   const [activeTab, setActiveTab] = useState<VideoFeedTab>('all');
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [sortBy, setSortBy] = useState<VideoSortOption>('latest');
@@ -49,8 +50,15 @@ export default function VideoCatalogPage() {
   const [submittingVideo, setSubmittingVideo] = useState(false);
 
   const fetchVideos = useCallback(async () => {
-    try {
+    const cacheKey = ['watch-videos', appliedSearch, selectedCategory, sortBy, activeTab];
+    const cached = queryClient.getQueryData<VideoInfo[]>(cacheKey);
+    if (cached) {
+      setVideos(cached);
+      setLoading(false);
+    } else if (videos.length === 0) {
       setLoading(true);
+    }
+    try {
       const data = await videoService.listVideos(
         appliedSearch,
         undefined,
@@ -58,10 +66,11 @@ export default function VideoCatalogPage() {
         sortBy,
         activeTab,
       );
+      queryClient.setQueryData(cacheKey, data);
       setVideos(data);
     } catch (error) {
       console.error('Error fetching videos:', error);
-      toast('error', 'Failed to load videos.');
+      if (!cached) toast('error', 'Failed to load videos.');
     } finally {
       setLoading(false);
     }
@@ -274,9 +283,7 @@ export default function VideoCatalogPage() {
 
         {/* Video Grid */}
         {loading ? (
-          <div className="flex items-center justify-center py-20">
-            <Spinner size="lg" />
-          </div>
+          <div className="min-h-[260px]" />
         ) : videos.length === 0 ? (
           <div className="bg-bg-surface border border-border-subtle rounded-xl p-14 text-center flex flex-col items-center gap-2">
             <p className="text-heading text-text-primary font-sans font-semibold">
@@ -314,6 +321,8 @@ export default function VideoCatalogPage() {
                       <img
                         src={thumb}
                         alt={video.title}
+                        loading="lazy"
+                        decoding="async"
                         className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
                       />
                     ) : (

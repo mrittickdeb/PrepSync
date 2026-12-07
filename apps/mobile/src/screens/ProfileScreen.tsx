@@ -4,7 +4,6 @@ import {
   ActivityIndicator,
   Alert,
   FlatList,
-  Image,
   Modal,
   Pressable,
   ScrollView,
@@ -17,6 +16,7 @@ import {
 } from 'react-native';
 import { ALL_DOMAINS, DOMAIN_LABELS, type Domain } from '@prepsync/shared';
 import Screen from '@/components/Screen';
+import SmartImage from '@/components/SmartImage';
 import { CameraIcon, ImageIcon } from '@/components/Icons';
 import { capturePhotoFromCamera, pickImageFromLibrary, type PickedMedia } from '@/services/mediaPicker';
 import { uploadMobileMedia } from '@/services/upload';
@@ -43,15 +43,26 @@ export default function ProfileScreen({ navigation }: { navigation: any }) {
 
   const [followersList, setFollowersList] = useState<NetworkPeer[]>([]);
   const [followingList, setFollowingList] = useState<NetworkPeer[]>([]);
+  const [networkLoaded, setNetworkLoaded] = useState(false);
   const [networkModal, setNetworkModal] = useState<'followers' | 'following' | null>(null);
+  const [togglingPeerId, setTogglingPeerId] = useState<string | null>(null);
 
   const loadNetwork = useCallback(async () => {
+    const dedupePeers = (list: NetworkPeer[] = []) => {
+      const seen = new Set<string>();
+      return list.filter((p) => {
+        if (!p?._id || seen.has(p._id)) return false;
+        seen.add(p._id);
+        return true;
+      });
+    };
     try {
       const { data } = await api.get<{ followers: NetworkPeer[]; following: NetworkPeer[] }>(
         '/users/me/network',
       );
-      setFollowersList(data.followers || []);
-      setFollowingList(data.following || []);
+      setFollowersList(dedupePeers(data.followers));
+      setFollowingList(dedupePeers(data.following));
+      setNetworkLoaded(true);
     } catch {
       // Ignore transient network errors
     }
@@ -96,6 +107,17 @@ export default function ProfileScreen({ navigation }: { navigation: any }) {
     setDomains((prev) =>
       prev.includes(d) ? (prev.length > 1 ? prev.filter((item) => item !== d) : prev) : [...prev, d],
     );
+  };
+
+  const pickAvatarFromModal = async (picker: () => Promise<PickedMedia | null>) => {
+    setAvatarPickerOpen(false);
+    await new Promise((r) => setTimeout(r, 150));
+    try {
+      const media = await picker();
+      await handleAvatarSelection(media);
+    } catch (err: any) {
+      Alert.alert('Picker Error', err?.message || 'Could not open camera or gallery.');
+    }
   };
 
   const handleAvatarSelection = async (media: PickedMedia | null) => {
@@ -196,7 +218,15 @@ export default function ProfileScreen({ navigation }: { navigation: any }) {
             <View style={styles.avatarRow}>
               <Pressable onPress={() => setAvatarPickerOpen(true)} style={styles.avatarWrap}>
                 {avatarUrl ? (
-                  <Image source={{ uri: avatarUrl }} style={styles.avatarImg} />
+                  <SmartImage
+                    uri={avatarUrl}
+                    style={styles.avatarImg}
+                    fallback={
+                      <Text style={styles.avatarInitial}>
+                        {(name || user?.name || 'P').charAt(0).toUpperCase()}
+                      </Text>
+                    }
+                  />
                 ) : (
                   <Text style={styles.avatarInitial}>
                     {(name || user?.name || 'P').charAt(0).toUpperCase()}
@@ -236,7 +266,7 @@ export default function ProfileScreen({ navigation }: { navigation: any }) {
                 style={styles.statBox}
               >
                 <Text style={styles.statNum}>
-                  {followersList.length || user?.followers?.length || 0}
+                  {networkLoaded ? followersList.length : new Set(user?.followers || []).size}
                 </Text>
                 <Text style={styles.statLabel}>Followers</Text>
               </Pressable>
@@ -248,7 +278,7 @@ export default function ProfileScreen({ navigation }: { navigation: any }) {
                 style={styles.statBox}
               >
                 <Text style={styles.statNum}>
-                  {followingList.length || user?.following?.length || 0}
+                  {networkLoaded ? followingList.length : new Set(user?.following || []).size}
                 </Text>
                 <Text style={styles.statLabel}>Following</Text>
               </Pressable>
@@ -415,10 +445,8 @@ export default function ProfileScreen({ navigation }: { navigation: any }) {
           <View style={styles.sheetCard}>
             <Text style={styles.cardTitle}>Update Profile Photo</Text>
             <Pressable
-              onPress={async () =>
-                handleAvatarSelection(
-                  await capturePhotoFromCamera({ allowsEditing: true, aspect: [1, 1] }),
-                )
+              onPress={() =>
+                pickAvatarFromModal(() => capturePhotoFromCamera({ allowsEditing: true, aspect: [1, 1] }))
               }
               style={styles.sheetItem}
             >
@@ -426,10 +454,8 @@ export default function ProfileScreen({ navigation }: { navigation: any }) {
               <Text style={styles.sheetItemText}>Take Selfie / Photo</Text>
             </Pressable>
             <Pressable
-              onPress={async () =>
-                handleAvatarSelection(
-                  await pickImageFromLibrary({ allowsEditing: true, aspect: [1, 1] }),
-                )
+              onPress={() =>
+                pickAvatarFromModal(() => pickImageFromLibrary({ allowsEditing: true, aspect: [1, 1] }))
               }
               style={styles.sheetItem}
             >
@@ -483,8 +509,9 @@ export default function ProfileScreen({ navigation }: { navigation: any }) {
             </View>
 
             <FlatList
+              key={networkModal || 'none'}
               data={networkModal === 'followers' ? followersList : followingList}
-              keyExtractor={(p) => p._id}
+              keyExtractor={(p, index) => `${p._id}-${index}`}
               style={{ minHeight: 220, maxHeight: 340 }}
               ListEmptyComponent={
                 <Text style={styles.meta}>
@@ -520,18 +547,30 @@ export default function ProfileScreen({ navigation }: { navigation: any }) {
                       <Text style={styles.dmMiniText}>DM</Text>
                     </Pressable>
                     <Pressable
+                      disabled={togglingPeerId === item._id}
                       onPress={async () => {
+                        if (togglingPeerId) return;
+                        setTogglingPeerId(item._id);
                         try {
                           await api.post('/users/follow', { targetUserId: item._id });
                           await Promise.all([loadNetwork(), refreshUser()]);
                         } catch {
                           // Ignore errors
+                        } finally {
+                          setTogglingPeerId(null);
                         }
                       }}
-                      style={styles.followMiniBtn}
+                      style={[
+                        styles.followMiniBtn,
+                        togglingPeerId === item._id && { opacity: 0.6 },
+                      ]}
                     >
                       <Text style={styles.followMiniText}>
-                        {isFollowingPeer ? 'Following' : 'Follow'}
+                        {togglingPeerId === item._id
+                          ? '...'
+                          : isFollowingPeer
+                            ? 'Following'
+                            : 'Follow'}
                       </Text>
                     </Pressable>
                   </View>

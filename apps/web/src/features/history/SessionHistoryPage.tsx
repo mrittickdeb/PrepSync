@@ -5,6 +5,7 @@ import { Button } from '@/components/ui';
 import { useToast } from '@/components/ui/Toast';
 import { clsx } from 'clsx';
 import { listSessions, endSession } from '@/services/session.service';
+import { queryClient } from '@/lib/queryClient';
 
 const DOMAIN_LABELS: Record<string, string> = {
   dsa: 'DSA',
@@ -36,12 +37,19 @@ interface SessionData {
 export default function SessionHistoryPage() {
   const navigate = useNavigate();
   const { toast } = useToast();
-  const [sessions, setSessions] = useState<SessionData[]>([]);
-  const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<'all' | 'ai' | 'peer'>('all');
   const [domainFilter, setDomainFilter] = useState<string>('all');
   const [page, setPage] = useState(1);
-  const [totalPages, setTotalPages] = useState(1);
+
+  const initialCache = queryClient.getQueryData<{ sessions?: SessionData[]; pagination?: { totalPages?: number } }>([
+    'sessions-history',
+    1,
+    'all',
+    'all',
+  ]);
+  const [sessions, setSessions] = useState<SessionData[]>(initialCache?.sessions || []);
+  const [loading, setLoading] = useState(!initialCache);
+  const [totalPages, setTotalPages] = useState(initialCache?.pagination?.totalPages || 1);
 
   useEffect(() => {
     fetchSessions();
@@ -49,18 +57,29 @@ export default function SessionHistoryPage() {
   }, [page, filter, domainFilter]);
 
   const fetchSessions = async () => {
-    setLoading(true);
+    const cacheKey = ['sessions-history', page, filter, domainFilter];
+    const cached = queryClient.getQueryData<{ sessions?: SessionData[]; pagination?: { totalPages?: number } }>(cacheKey);
+    if (cached) {
+      setSessions(cached.sessions || []);
+      setTotalPages(cached.pagination?.totalPages || 1);
+      setLoading(false);
+    } else if (sessions.length === 0) {
+      setLoading(true);
+    }
     try {
       const params: Record<string, any> = { page, limit: 20 };
       if (filter !== 'all') params.type = filter;
       if (domainFilter !== 'all') params.domain = domainFilter;
       const data = await listSessions(params);
+      queryClient.setQueryData(cacheKey, data);
       setSessions(data.sessions || []);
       setTotalPages(data.pagination?.totalPages || 1);
     } catch {
-      setSessions([]);
-      setTotalPages(1);
-      toast('error', 'Failed to load session history.');
+      if (!cached) {
+        setSessions([]);
+        setTotalPages(1);
+        toast('error', 'Failed to load session history.');
+      }
     } finally {
       setLoading(false);
     }
@@ -105,9 +124,7 @@ export default function SessionHistoryPage() {
 
       {/* Sessions Table */}
       {loading ? (
-        <div className="flex items-center justify-center py-12">
-          <div className="w-6 h-6 border-2 border-accent border-t-transparent rounded-full animate-spin" />
-        </div>
+        <div className="min-h-[240px]" />
       ) : sessions.length === 0 ? (
         <div className="text-center py-12">
           <p className="text-body text-text-muted font-sans mb-2">No sessions found</p>

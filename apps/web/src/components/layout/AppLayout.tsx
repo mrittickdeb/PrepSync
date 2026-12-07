@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { Suspense, useState, useEffect } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import Sidebar from './Sidebar';
 import TopBar from './TopBar';
@@ -8,6 +8,7 @@ import { useAuthStore } from '@/stores/authStore';
 import { useNotificationStore } from '@/stores/notificationStore';
 import { useThemeStore } from '@/stores/themeStore';
 import { connectSocket, disconnectSocket } from '@/services/socket';
+import { prefetchCoreRoutes } from '@/routes';
 
 interface IncomingCall {
   threadId: string;
@@ -82,6 +83,7 @@ export default function AppLayout() {
   // Establish global socket connection for presence and notifications
   useEffect(() => {
     if (user?._id) {
+      prefetchCoreRoutes();
       const fetchNotifications = useNotificationStore.getState().fetchNotifications;
       const initSocket = useNotificationStore.getState().initSocket;
 
@@ -152,7 +154,9 @@ export default function AppLayout() {
           }}
           onMenuClick={isMobile ? () => setMobileMenuOpen(true) : undefined}
         />
-        <Outlet />
+        <Suspense fallback={null}>
+          <Outlet />
+        </Suspense>
       </div>
 
       {/* AI Interview Session Config Modal */}
