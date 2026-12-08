@@ -257,13 +257,20 @@ export async function votePoll(
       throw ApiError.badRequest('Invalid option index');
     }
 
+    const userIdStr = user._id.toString();
+    const wasSelected = message.poll.options[optionIndex].votes.some(
+      (v) => v.toString() === userIdStr,
+    );
+
     // Remove existing vote from any option
     message.poll.options.forEach((opt) => {
-      opt.votes = opt.votes.filter((v) => v.toString() !== user._id.toString());
+      opt.votes = opt.votes.filter((v) => v.toString() !== userIdStr);
     });
 
-    // Add vote to selected option
-    message.poll.options[optionIndex].votes.push(user._id);
+    // Add vote only when selecting a different option (clicking selected option unselects)
+    if (!wasSelected) {
+      message.poll.options[optionIndex].votes.push(user._id);
+    }
     await message.save();
 
     res.json({

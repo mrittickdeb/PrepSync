@@ -83,6 +83,7 @@ export default function PostComposer({
       setUploadProgress(0);
       const result = await uploadToCloudinary(file, (p) => setUploadProgress(p));
       const fileType = getAttachmentType(file);
+      setIsPollMode(false);
       setPendingAttachments((prev) => [
         ...prev.slice(0, 3),
         { type: fileType === 'image' ? 'image' : 'video', url: result.url },
@@ -295,6 +296,15 @@ export default function PostComposer({
                   </option>
                 ))}
               </select>
+              <button
+                type="button"
+                onClick={() => setIsCodeMode(false)}
+                className="text-text-muted hover:text-text-primary px-1.5 py-1 text-caption cursor-pointer"
+                aria-label="Remove code snippet"
+                title="Remove code snippet"
+              >
+                ✕
+              </button>
             </div>
             <textarea
               value={codeBody}
@@ -312,9 +322,9 @@ export default function PostComposer({
       {isPollMode && (
         <div className="pl-11">
           <div className="border border-accent-border rounded-xl p-3 bg-accent-dim/30 flex flex-col gap-2">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
               <span className="text-[11px] text-accent font-sans font-semibold">Poll Options</span>
-              <div className="flex items-center gap-1">
+              <div className="flex items-center gap-1.5">
                 {POLL_DURATIONS.map((d) => (
                   <button
                     key={d.hours}
@@ -329,6 +339,18 @@ export default function PostComposer({
                     {d.label}
                   </button>
                 ))}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsPollMode(false);
+                    setPollOptions(['', '']);
+                  }}
+                  className="ml-1 px-2 py-0.5 rounded text-[10px] font-sans text-text-muted hover:text-danger hover:bg-bg-elevated cursor-pointer transition-colors"
+                  aria-label="Remove poll"
+                  title="Remove poll"
+                >
+                  ✕ Remove
+                </button>
               </div>
             </div>
             {pollOptions.map((opt, i) => (
@@ -403,7 +425,7 @@ export default function PostComposer({
           <button
             type="button"
             onClick={() => mediaInputRef.current?.click()}
-            disabled={uploading || isPollMode || pendingAttachments.length >= 4}
+            disabled={uploading || pendingAttachments.length >= 4}
             className="p-2 rounded-lg hover:bg-accent-dim text-accent transition-colors cursor-pointer disabled:opacity-35"
             title="Attach image or video (max 4)"
           >
@@ -424,11 +446,10 @@ export default function PostComposer({
           <button
             type="button"
             onClick={toggleCodeMode}
-            disabled={isPollMode}
-            className={`p-2 rounded-lg transition-colors cursor-pointer disabled:opacity-35 ${
-              isCodeMode ? 'bg-accent-dim text-accent' : 'hover:bg-accent-dim text-accent'
+            className={`p-2 rounded-lg transition-colors cursor-pointer ${
+              isCodeMode ? 'bg-accent-dim text-accent border border-accent-border' : 'hover:bg-accent-dim text-accent'
             }`}
-            title="Attach code snippet"
+            title={isCodeMode ? 'Remove code snippet' : 'Attach code snippet'}
           >
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
               <polyline points="16 18 22 12 16 6" />
@@ -440,9 +461,9 @@ export default function PostComposer({
             type="button"
             onClick={togglePollMode}
             className={`p-2 rounded-lg transition-colors cursor-pointer ${
-              isPollMode ? 'bg-accent-dim text-accent' : 'hover:bg-accent-dim text-accent'
+              isPollMode ? 'bg-accent-dim text-accent border border-accent-border' : 'hover:bg-accent-dim text-accent'
             }`}
-            title="Create poll"
+            title={isPollMode ? 'Remove poll' : 'Create poll'}
           >
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
               <rect x="3" y="3" width="6" height="18" rx="1" />

@@ -451,15 +451,20 @@ export const votePoll = async (req: Request, res: Response) => {
       return res.status(400).json({ message: 'Invalid poll option' });
     }
 
-    const alreadyVoted = post.poll.options.some((opt) =>
-      opt.votes.some((v) => v.toString() === userId.toString()),
+    const userIdStr = userId.toString();
+    const wasSelected = post.poll.options[optionIndex].votes.some(
+      (v) => v.toString() === userIdStr,
     );
 
-    if (alreadyVoted) {
-      return res.status(400).json({ message: 'You have already voted on this poll' });
+    // Clear any existing vote by this user (enables switching or clicking same option to unselect)
+    post.poll.options.forEach((opt) => {
+      opt.votes = opt.votes.filter((v) => v.toString() !== userIdStr);
+    });
+
+    if (!wasSelected) {
+      post.poll.options[optionIndex].votes.push(new mongoose.Types.ObjectId(userId));
     }
 
-    post.poll.options[optionIndex].votes.push(new mongoose.Types.ObjectId(userId));
     post.markModified('poll');
     await post.save();
 

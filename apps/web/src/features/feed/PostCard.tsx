@@ -637,54 +637,73 @@ export default function PostCard({
         )}
 
         {/* Poll */}
-        {post.postType === 'poll' && post.poll && (
-          <div className="flex flex-col gap-2">
-            {post.poll.options.map((opt, i) => {
-              const votePercent = totalPollVotes > 0 ? Math.round((opt.votes.length / totalPollVotes) * 100) : 0;
-              const userVotedThis = currentUserId ? opt.votes.includes(currentUserId) : false;
-              const showResults = userVotedPoll || pollExpired;
-              return (
-                <button
-                  key={i}
-                  type="button"
-                  onClick={() => !showResults && handleVotePoll(i)}
-                  disabled={showResults}
-                  className={`relative w-full text-left px-4 py-2.5 rounded-lg border overflow-hidden transition-all ${
-                    showResults
-                      ? userVotedThis
-                        ? 'border-accent bg-accent-dim/30'
-                        : 'border-border-subtle'
-                      : 'border-border-subtle hover:border-accent hover:bg-accent-dim/20 cursor-pointer'
-                  }`}
-                >
-                  {showResults && (
-                    <div
-                      className={`absolute inset-y-0 left-0 transition-all ${
-                        userVotedThis ? 'bg-accent/20' : 'bg-bg-overlay/60'
-                      }`}
-                      style={{ width: `${votePercent}%` }}
-                    />
-                  )}
-                  <div className="relative flex items-center justify-between gap-2">
-                    <span className="text-caption text-text-primary font-sans font-medium flex items-center gap-1.5">
-                      {userVotedThis && <span className="text-accent font-bold">✓</span>}
-                      {opt.text}
-                    </span>
+        {post.postType === 'poll' && post.poll && (() => {
+          const selectedIdx = currentUserId
+            ? post.poll.options.findIndex((opt) => opt.votes.includes(currentUserId))
+            : -1;
+          return (
+            <div className="flex flex-col gap-2">
+              {post.poll.options.map((opt, i) => {
+                const votePercent = totalPollVotes > 0 ? Math.round((opt.votes.length / totalPollVotes) * 100) : 0;
+                const userVotedThis = selectedIdx === i;
+                const showResults = userVotedPoll || pollExpired;
+                return (
+                  <button
+                    key={i}
+                    type="button"
+                    onClick={() => !pollExpired && handleVotePoll(i)}
+                    disabled={pollExpired}
+                    title={pollExpired ? undefined : userVotedThis ? 'Click to unselect vote' : 'Select option'}
+                    className={`relative w-full text-left px-4 py-2.5 rounded-lg border overflow-hidden transition-all ${
+                      pollExpired ? 'cursor-default' : 'cursor-pointer'
+                    } ${
+                      showResults
+                        ? userVotedThis
+                          ? 'border-accent bg-accent-dim/30 hover:bg-accent-dim/45'
+                          : 'border-border-subtle hover:border-accent/60'
+                        : 'border-border-subtle hover:border-accent hover:bg-accent-dim/20'
+                    }`}
+                  >
                     {showResults && (
-                      <span className="text-[11px] text-text-secondary font-mono font-semibold">
-                        {votePercent}%
-                      </span>
+                      <div
+                        className={`absolute inset-y-0 left-0 transition-all ${
+                          userVotedThis ? 'bg-accent/20' : 'bg-bg-overlay/60'
+                        }`}
+                        style={{ width: `${votePercent}%` }}
+                      />
                     )}
-                  </div>
-                </button>
-              );
-            })}
-            <p className="text-[11px] text-text-muted font-mono">
-              {formatCompactCount(totalPollVotes)} {totalPollVotes === 1 ? 'vote' : 'votes'} ·{' '}
-              {formatPollTimeRemaining(post.poll.expiresAt)}
-            </p>
-          </div>
-        )}
+                    <div className="relative flex items-center justify-between gap-2">
+                      <span className="text-caption text-text-primary font-sans font-medium flex items-center gap-1.5">
+                        {userVotedThis && <span className="text-accent font-bold">✓</span>}
+                        {opt.text}
+                      </span>
+                      {showResults && (
+                        <span className="text-[11px] text-text-secondary font-mono font-semibold">
+                          {votePercent}%
+                        </span>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[11px] text-text-muted font-mono">
+                  {formatCompactCount(totalPollVotes)} {totalPollVotes === 1 ? 'vote' : 'votes'} ·{' '}
+                  {formatPollTimeRemaining(post.poll.expiresAt)}
+                </p>
+                {selectedIdx !== -1 && !pollExpired && (
+                  <button
+                    type="button"
+                    onClick={() => handleVotePoll(selectedIdx)}
+                    className="text-[11px] font-sans text-accent hover:underline cursor-pointer"
+                  >
+                    Unselect vote
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })()}
 
         {/* Quoted Post */}
         {post.quotedPost && post.quotedPost.author && (
