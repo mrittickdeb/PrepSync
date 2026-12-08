@@ -7,7 +7,7 @@ import { Avatar } from '@/components/ui';
 import { useAuthStore } from '@/stores/authStore';
 import { useNotificationStore } from '@/stores/notificationStore';
 import { useThemeStore } from '@/stores/themeStore';
-import { connectSocket, disconnectSocket } from '@/services/socket';
+import { connectSocket } from '@/services/socket';
 import { prefetchCoreRoutes } from '@/routes';
 
 interface IncomingCall {
@@ -98,25 +98,27 @@ export default function AppLayout() {
         onConnect();
       }
 
-      socket.on('connect', onConnect);
-      socket.on('dm:call-invite', (data: IncomingCall) => {
+      const onInvite = (data: IncomingCall) => {
         if (data?.caller?._id && data.caller._id !== user._id) {
           setIncomingCall(data);
         }
-      });
-      socket.on('dm:call-end', (data: { callId?: string }) => {
+      };
+      const onCallEnd = (data: { callId?: string }) => {
         setIncomingCall((prev) =>
           prev && (!data?.callId || prev.callId === data.callId) ? null : prev,
         );
-      });
+      };
+
+      socket.on('connect', onConnect);
+      socket.on('dm:call-invite', onInvite);
+      socket.on('dm:call-end', onCallEnd);
       const cleanSocket = initSocket(socket);
 
       return () => {
         socket.off('connect', onConnect);
-        socket.off('dm:call-invite');
-        socket.off('dm:call-end');
+        socket.off('dm:call-invite', onInvite);
+        socket.off('dm:call-end', onCallEnd);
         cleanSocket();
-        disconnectSocket();
       };
     }
   }, [user?._id]);

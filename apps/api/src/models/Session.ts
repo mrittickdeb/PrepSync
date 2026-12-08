@@ -1,5 +1,14 @@
 import mongoose, { Schema, Document, Model } from 'mongoose';
-import type { Domain, Difficulty, SessionType, SessionStatus, TranscriptEntryRole, TranscriptEntryType } from '@prepsync/shared';
+import type {
+  Domain,
+  Difficulty,
+  InterviewMode,
+  SessionType,
+  SessionStatus,
+  SprintMeta,
+  TranscriptEntryRole,
+  TranscriptEntryType,
+} from '@prepsync/shared';
 
 // ===== Subdocument Interfaces =====
 
@@ -19,9 +28,25 @@ interface EvaluationDimensionsDoc {
   edgeCaseHandling: number;
 }
 
+interface QuestionFeedbackDoc {
+  question: string;
+  userAnswerSummary: string;
+  score: number;
+  timeComplexity?: string;
+  spaceComplexity?: string;
+  missingEdgeCases: string[];
+  whatWorked: string;
+  betterAnswer: string;
+}
+
 interface EvaluationReportDoc {
   overallScore: number;
   dimensions: EvaluationDimensionsDoc;
+  detectedComplexity?: {
+    time?: string;
+    space?: string;
+  };
+  questionBreakdown?: QuestionFeedbackDoc[];
   mistakesIdentified: string[];
   strongAnswerExample: string;
   improvementSuggestions: string[];
@@ -41,10 +66,14 @@ interface SessionSummaryDoc {
 
 export interface ISession extends Document {
   type: SessionType;
+  roomId?: mongoose.Types.ObjectId;
   userId: mongoose.Types.ObjectId;
   peerId?: mongoose.Types.ObjectId;
   domain: Domain;
   difficulty: Difficulty;
+  mode?: InterviewMode;
+  stack?: string;
+  sprintMeta?: SprintMeta;
   durationMinutes: number;
   startedAt: Date;
   endedAt?: Date;
@@ -81,10 +110,29 @@ const evaluationDimensionsSchema = new Schema(
   { _id: false },
 );
 
+const questionFeedbackSchema = new Schema<QuestionFeedbackDoc>(
+  {
+    question: { type: String, required: true },
+    userAnswerSummary: { type: String, default: '' },
+    score: { type: Number, min: 0, max: 100, default: 0 },
+    timeComplexity: { type: String },
+    spaceComplexity: { type: String },
+    missingEdgeCases: [{ type: String }],
+    whatWorked: { type: String, default: '' },
+    betterAnswer: { type: String, default: '' },
+  },
+  { _id: false },
+);
+
 const evaluationReportSchema = new Schema(
   {
     overallScore: { type: Number, min: 0, max: 100, required: true },
     dimensions: { type: evaluationDimensionsSchema, required: true },
+    detectedComplexity: {
+      time: { type: String },
+      space: { type: String },
+    },
+    questionBreakdown: [questionFeedbackSchema],
     mistakesIdentified: [{ type: String }],
     strongAnswerExample: { type: String },
     improvementSuggestions: [{ type: String }],
@@ -108,6 +156,7 @@ const sessionSummarySchema = new Schema(
 const sessionSchema = new Schema<ISession>(
   {
     type: { type: String, required: true, enum: ['ai', 'peer'] },
+    roomId: { type: Schema.Types.ObjectId, ref: 'Room', index: true, sparse: true },
     userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
     peerId: { type: Schema.Types.ObjectId, ref: 'User' },
     domain: {
@@ -120,7 +169,19 @@ const sessionSchema = new Schema<ISession>(
       required: true,
       enum: ['easy', 'medium', 'hard', 'faang'],
     },
-    durationMinutes: { type: Number, required: true, min: 10, max: 120 },
+    mode: {
+      type: String,
+      enum: ['standard', 'drill', 'ticket', 'sprint'],
+      default: 'standard',
+    },
+    stack: { type: String, default: 'general' },
+    sprintMeta: {
+      round: { type: Number },
+      totalRounds: { type: Number },
+      rounds: [{ type: String }],
+      sprintId: { type: String },
+    },
+    durationMinutes: { type: Number, required: true, min: 5, max: 120 },
     startedAt: { type: Date, default: Date.now },
     endedAt: { type: Date },
     status: {

@@ -5,7 +5,7 @@ import TopBar from './TopBar';
 import { useAuthStore } from '@/stores/authStore';
 import { useNotificationStore } from '@/stores/notificationStore';
 import { useThemeStore } from '@/stores/themeStore';
-import { connectSocket, disconnectSocket } from '@/services/socket';
+import { connectSocket } from '@/services/socket';
 import { prefetchCoreRoutes } from '@/routes';
 
 const COMMUNITY_PAGE_TITLES: Record<string, string> = {
@@ -62,7 +62,6 @@ export default function CommunityLayout() {
       return () => {
         socket.off('connect', onConnect);
         cleanSocket();
-        disconnectSocket();
       };
     }
   }, [user?._id]);

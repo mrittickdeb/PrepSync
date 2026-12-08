@@ -147,9 +147,14 @@ export default function DomainGroupsPage() {
 
     // Socket.io for instant real-time delivery
     let socket: ReturnType<typeof connectSocket> | null = null;
+    let onConnectHandler: (() => void) | null = null;
     try {
       socket = connectSocket();
-      socket.emit('group:join', { groupId: activeGroup, user });
+      onConnectHandler = () => {
+        socket?.emit('group:join', { groupId: activeGroup, user });
+      };
+      socket.on('connect', onConnectHandler);
+      onConnectHandler();
 
       socket.on('group:presence', (members: any[]) => {
         setOnlineMembers(members);
@@ -192,6 +197,7 @@ export default function DomainGroupsPage() {
     return () => {
       clearInterval(msgInterval);
       if (socket) {
+        if (onConnectHandler) socket.off('connect', onConnectHandler);
         socket.emit('group:leave', { groupId: activeGroup });
         socket.off('group:message');
         socket.off('group:presence');

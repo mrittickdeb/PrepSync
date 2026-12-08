@@ -4,6 +4,22 @@ export type Domain = 'dsa' | 'systemDesign' | 'backend' | 'conceptual' | 'behavi
 
 export type Difficulty = 'easy' | 'medium' | 'hard' | 'faang';
 
+export type InterviewMode = 'standard' | 'drill' | 'ticket' | 'sprint';
+
+export type TechStack =
+  | 'general'
+  | 'javascript'
+  | 'typescript'
+  | 'react'
+  | 'html-css'
+  | 'express'
+  | 'nestjs'
+  | 'fastapi'
+  | 'spring-boot'
+  | 'aspnet-core'
+  | 'python'
+  | 'go';
+
 export type SessionType = 'ai' | 'peer';
 
 export type SessionStatus = 'active' | 'completed' | 'abandoned';
@@ -60,14 +76,37 @@ export interface EvaluationDimensions {
   edgeCaseHandling: number;
 }
 
+export interface QuestionFeedback {
+  question: string;
+  userAnswerSummary: string;
+  score: number;
+  timeComplexity?: string;
+  spaceComplexity?: string;
+  missingEdgeCases: string[];
+  whatWorked: string;
+  betterAnswer: string;
+}
+
 export interface EvaluationReport {
   overallScore: number;
   dimensions: EvaluationDimensions;
+  detectedComplexity?: {
+    time?: string;
+    space?: string;
+  };
+  questionBreakdown?: QuestionFeedback[];
   mistakesIdentified: string[];
   strongAnswerExample: string;
   improvementSuggestions: string[];
   topicsToReview: string[];
   generatedAt: string;
+}
+
+export interface SprintMeta {
+  round: number;
+  totalRounds: number;
+  rounds: Domain[];
+  sprintId?: string;
 }
 
 export interface SessionSummary {

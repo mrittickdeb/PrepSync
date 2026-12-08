@@ -1,6 +1,6 @@
 import { useRef, useState, useEffect, useCallback } from 'react';
 import { clsx } from 'clsx';
-import { getSocket } from '@/services/socket';
+import { connectSocket, getSocket } from '@/services/socket';
 
 interface WhiteboardProps { 
   roomId: string; 
@@ -121,7 +121,9 @@ export default function Whiteboard({ roomId, initialState }: WhiteboardProps) {
     const prev = undoStack.current.pop()!;
     setCanUndo(undoStack.current.length > 0);
     restoreImage(prev);
-  }, [restoreImage]);
+    getSocket().emit('whiteboard:update', { roomId, objects: { action: 'state-sync', state: prev } });
+    getSocket().emit('whiteboard:save-state', { roomId, state: prev });
+  }, [restoreImage, roomId]);
 
   const handleRedo = useCallback(() => {
     const canvas = canvasRef.current;
@@ -131,7 +133,9 @@ export default function Whiteboard({ roomId, initialState }: WhiteboardProps) {
     const next = redoStack.current.pop()!;
     setCanRedo(redoStack.current.length > 0);
     restoreImage(next);
-  }, [restoreImage]);
+    getSocket().emit('whiteboard:update', { roomId, objects: { action: 'state-sync', state: next } });
+    getSocket().emit('whiteboard:save-state', { roomId, state: next });
+  }, [restoreImage, roomId]);
 
   // ─── Multi-page ──────────────────────────────────────────
   const saveCurrentPage = useCallback(() => {
@@ -239,11 +243,10 @@ export default function Whiteboard({ roomId, initialState }: WhiteboardProps) {
     const overlay = overlayRef.current;
     if (!canvas || !overlay) return;
     const resizeCanvas = () => {
-      let w = canvas.offsetWidth, h = canvas.offsetHeight;
-      if (w === 0 || h === 0) {
-        w = window.innerWidth;
-        h = window.innerHeight;
-      }
+      const w = canvas.offsetWidth;
+      const h = canvas.offsetHeight;
+      if (w === 0 || h === 0) return;
+      if (canvas.width === w && canvas.height === h && initializedRef.current) return;
       const ctx = canvas.getContext('2d');
       let imageData: ImageData | null = null;
       if (ctx && canvas.width > 0 && canvas.height > 0 && initializedRef.current)
@@ -268,11 +271,13 @@ export default function Whiteboard({ roomId, initialState }: WhiteboardProps) {
     observer.observe(canvas);
     resizeCanvas();
 
-    const socket = getSocket();
-    socket.emit('whiteboard:join', { roomId });
-    
-    // Request state from existing peers
-    socket.emit('whiteboard:request-state', { roomId });
+    const socket = connectSocket();
+    const joinWhiteboardRoom = () => {
+      socket.emit('whiteboard:join', { roomId });
+      socket.emit('whiteboard:request-state', { roomId });
+    };
+    socket.on('connect', joinWhiteboardRoom);
+    joinWhiteboardRoom();
 
     const handleRequestState = (data: { requesterId: string }) => {
       const c = canvasRef.current;
@@ -348,6 +353,8 @@ export default function Whiteboard({ roomId, initialState }: WhiteboardProps) {
         context.fillText(act.text, act.point.x, act.point.y);
       } else if (act.action === 'clear') {
         clearCanvas(context, c.width, c.height);
+      } else if (act.action === 'state-sync' && act.state) {
+        restoreImage(act.state);
       } else if (act.action === 'laser') {
         // Render remote laser as temporary dot
         const ov = overlayRef.current?.getContext('2d');
@@ -366,6 +373,7 @@ export default function Whiteboard({ roomId, initialState }: WhiteboardProps) {
     socket.on('whiteboard:state', handleState);
     return () => { 
       observer.disconnect(); 
+      socket.off('connect', joinWhiteboardRoom);
       socket.off('whiteboard:update', handleUpdate); 
       socket.off('whiteboard:request-state', handleRequestState);
       socket.off('whiteboard:state', handleState);

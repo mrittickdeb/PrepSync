@@ -17,10 +17,14 @@ import {
   DIFFICULTY_LABELS,
   DIMENSION_LABELS,
   DOMAIN_LABELS,
+  INTERVIEW_MODE_OPTIONS,
   SESSION_DURATIONS,
+  TECH_STACK_OPTIONS,
   type Difficulty,
   type Domain,
   type EvaluationReport,
+  type InterviewMode,
+  type TechStack,
 } from '@prepsync/shared';
 import Screen from '@/components/Screen';
 import { MicIcon, SpeakerIcon, StopIcon } from '@/components/Icons';
@@ -58,9 +62,12 @@ export default function AIPracticeScreen({ route }: { route?: { params?: { resum
   const resumeId = route?.params?.resumeSessionId;
   const { isRecording, elapsedSec, startRecording, stopRecording } = useVoiceRecorder();
 
+  const [mode, setMode] = useState<InterviewMode>('standard');
+  const [stack, setStack] = useState<TechStack>('general');
   const [domain, setDomain] = useState<Domain>('dsa');
   const [difficulty, setDifficulty] = useState<Difficulty>('medium');
   const [duration, setDuration] = useState<number>(20);
+  const [focusTopic, setFocusTopic] = useState('');
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [turns, setTurns] = useState<ChatTurn[]>([]);
   const [activeTab, setActiveTab] = useState<'chat' | 'code' | 'notes'>('chat');
@@ -86,6 +93,8 @@ export default function AIPracticeScreen({ route }: { route?: { params?: { resum
           _id: string;
           domain: Domain;
           difficulty: Difficulty;
+          mode?: InterviewMode;
+          stack?: TechStack;
           status: string;
           transcript: ChatTurn[];
           evaluationReport?: EvaluationReport;
@@ -93,6 +102,8 @@ export default function AIPracticeScreen({ route }: { route?: { params?: { resum
         if (!active) return;
         setDomain(data.domain);
         setDifficulty(data.difficulty);
+        if (data.mode) setMode(data.mode);
+        if (data.stack) setStack(data.stack);
         setTurns(data.transcript || []);
         if (data.status === 'completed' && data.evaluationReport) {
           setReport(data.evaluationReport);
@@ -113,17 +124,42 @@ export default function AIPracticeScreen({ route }: { route?: { params?: { resum
     };
   }, [resumeId]);
 
+  const handleModeSelect = (nextMode: InterviewMode) => {
+    setMode(nextMode);
+    if (nextMode === 'drill') {
+      if (duration > 15) setDuration(10);
+    } else if (nextMode === 'ticket') {
+      setDomain('backend');
+      if (stack === 'general') setStack('express');
+    } else if (nextMode === 'sprint') {
+      setDomain('dsa');
+      setDuration(20);
+    } else if (duration < 20) {
+      setDuration(20);
+    }
+  };
+
   const handleStart = async () => {
     setLoading(true);
     setError('');
     setReport(null);
     setCodeResult(null);
     try {
+      const targetDomain = mode === 'ticket' ? 'backend' : mode === 'sprint' ? 'dsa' : domain;
+      const sprintMeta =
+        mode === 'sprint'
+          ? { round: 1, totalRounds: 3, rounds: ['dsa', 'systemDesign', 'behavioural'] as Domain[] }
+          : undefined;
       const { data } = await api.post<{ sessionId: string; question: string }>('/sessions', {
-        domain,
+        domain: targetDomain,
         difficulty,
         durationMinutes: duration,
+        mode,
+        stack,
+        focusTopic: focusTopic.trim() || undefined,
+        sprintMeta,
       });
+      setDomain(targetDomain);
       setSessionId(data.sessionId);
       setTurns([{ role: 'ai', content: data.question, type: 'text' }]);
       setActiveTab('chat');
@@ -238,7 +274,22 @@ export default function AIPracticeScreen({ route }: { route?: { params?: { resum
 
         {!sessionId && !report ? (
           <View style={styles.card}>
-            <Text style={styles.label}>Select Domain</Text>
+            <Text style={styles.label}>Session Format</Text>
+            <View style={styles.chipRow}>
+              {INTERVIEW_MODE_OPTIONS.map((opt) => (
+                <Pressable
+                  key={opt.value}
+                  onPress={() => handleModeSelect(opt.value)}
+                  style={[styles.chip, mode === opt.value && styles.chipActive]}
+                >
+                  <Text style={[styles.chipText, mode === opt.value && styles.chipTextActive]}>
+                    {opt.label}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+
+            <Text style={[styles.label, { marginTop: 14 }]}>Select Domain</Text>
             <View style={styles.chipRow}>
               {ALL_DOMAINS.map((d) => (
                 <Pressable
@@ -248,6 +299,21 @@ export default function AIPracticeScreen({ route }: { route?: { params?: { resum
                 >
                   <Text style={[styles.chipText, domain === d && styles.chipTextActive]}>
                     {DOMAIN_LABELS[d]}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+
+            <Text style={[styles.label, { marginTop: 14 }]}>Tech Stack Track</Text>
+            <View style={styles.chipRow}>
+              {TECH_STACK_OPTIONS.map((opt) => (
+                <Pressable
+                  key={opt.value}
+                  onPress={() => setStack(opt.value)}
+                  style={[styles.chip, stack === opt.value && styles.chipActive]}
+                >
+                  <Text style={[styles.chipText, stack === opt.value && styles.chipTextActive]}>
+                    {opt.label}
                   </Text>
                 </Pressable>
               ))}
@@ -277,11 +343,20 @@ export default function AIPracticeScreen({ route }: { route?: { params?: { resum
                   style={[styles.chip, duration === mins && styles.chipActive]}
                 >
                   <Text style={[styles.chipText, duration === mins && styles.chipTextActive]}>
-                    {mins} min
+                    {mins}m
                   </Text>
                 </Pressable>
               ))}
             </View>
+
+            <Text style={[styles.label, { marginTop: 14 }]}>Focus Topic (optional)</Text>
+            <TextInput
+              value={focusTopic}
+              onChangeText={setFocusTopic}
+              placeholder="e.g. Sliding Window, Rate Limiter"
+              placeholderTextColor={COLORS.textMuted}
+              style={[styles.replyInput, { minHeight: 44, marginTop: 0 }]}
+            />
 
             <Pressable onPress={handleStart} disabled={loading} style={styles.primaryBtn}>
               {loading ? (
@@ -298,6 +373,7 @@ export default function AIPracticeScreen({ route }: { route?: { params?: { resum
             <View style={styles.sessionTop}>
               <Text style={styles.badge}>
                 {DOMAIN_LABELS[domain]} · {DIFFICULTY_LABELS[difficulty]}
+                {stack !== 'general' ? ` · ${TECH_STACK_OPTIONS.find((s) => s.value === stack)?.label}` : ''}
               </Text>
               <Pressable onPress={handleEnd} style={styles.endBtn}>
                 <Text style={styles.endBtnText}>End & Evaluate</Text>
@@ -467,6 +543,15 @@ export default function AIPracticeScreen({ route }: { route?: { params?: { resum
             <Text style={styles.cardTitle}>Evaluation Report</Text>
             <Text style={styles.reportScore}>{report.overallScore} / 100</Text>
 
+            {report.detectedComplexity?.time && report.detectedComplexity.time !== 'N/A' ? (
+              <Text style={[styles.badge, { marginBottom: 10 }]}>
+                Complexity: Time {report.detectedComplexity.time}
+                {report.detectedComplexity.space && report.detectedComplexity.space !== 'N/A'
+                  ? ` · Space ${report.detectedComplexity.space}`
+                  : ''}
+              </Text>
+            ) : null}
+
             {report.dimensions
               ? Object.entries(report.dimensions).map(([k, v]) => (
                   <View key={k} style={styles.dimRow}>
@@ -494,6 +579,32 @@ export default function AIPracticeScreen({ route }: { route?: { params?: { resum
                   <Text key={i} style={styles.suggestionText}>
                     • {item}
                   </Text>
+                ))}
+              </>
+            ) : null}
+
+            {report.questionBreakdown?.length ? (
+              <>
+                <Text style={styles.sectionHeader}>Per-Question Breakdown</Text>
+                {report.questionBreakdown.map((item, idx) => (
+                  <View key={idx} style={styles.outputBox}>
+                    <Text style={styles.outputTitle}>
+                      Q{idx + 1} · {item.score}/100
+                      {item.timeComplexity && item.timeComplexity !== 'N/A'
+                        ? ` · ${item.timeComplexity}`
+                        : ''}
+                    </Text>
+                    <Text style={[styles.bubbleText, { fontWeight: '600', marginBottom: 4 }]}>
+                      {item.question}
+                    </Text>
+                    <Text style={styles.suggestionText}>Worked: {item.whatWorked}</Text>
+                    {item.missingEdgeCases?.length ? (
+                      <Text style={styles.suggestionText}>
+                        Missing edge cases: {item.missingEdgeCases.join(', ')}
+                      </Text>
+                    ) : null}
+                    <Text style={styles.suggestionText}>Better phrasing: {item.betterAnswer}</Text>
+                  </View>
                 ))}
               </>
             ) : null}

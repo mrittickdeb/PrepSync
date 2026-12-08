@@ -1,12 +1,13 @@
 import { io, Socket } from 'socket.io-client';
 
+const rawApiUrl = import.meta.env.VITE_API_URL?.trim();
+
 const SOCKET_URL =
-  import.meta.env.VITE_API_URL?.replace('/api', '') ||
-  (typeof window !== 'undefined' && window.location.protocol === 'https:'
-    ? window.location.origin
-    : typeof window !== 'undefined' && window.location.hostname !== 'localhost'
-      ? `${window.location.protocol}//${window.location.hostname}:3001`
-      : 'http://localhost:3001');
+  rawApiUrl && /^https?:\/\//i.test(rawApiUrl)
+    ? rawApiUrl.replace(/\/api\/?$/, '')
+    : typeof window !== 'undefined'
+      ? window.location.origin
+      : 'http://localhost:3001';
 
 let socket: Socket | null = null;
 
@@ -15,7 +16,7 @@ export function getSocket(): Socket {
     socket = io(SOCKET_URL, {
       autoConnect: false,
       withCredentials: true,
-      transports: ['websocket', 'polling'],
+      transports: ['polling', 'websocket'],
     });
   }
   return socket;
@@ -38,15 +39,15 @@ export function disconnectSocket(): void {
 // ===== Peer Room helpers =====
 
 export function joinRoom(roomId: string, displayName: string): void {
-  getSocket().emit('room:join', { roomId, displayName });
+  connectSocket().emit('room:join', { roomId, displayName });
 }
 
 export function leaveRoom(roomId: string): void {
   getSocket().emit('room:leave', { roomId });
 }
 
-export function sendRoomMessage(roomId: string, content: string, displayName: string): void {
-  getSocket().emit('room:message', { roomId, content, displayName });
+export function sendRoomMessage(roomId: string, content: string, displayName: string, id?: string): void {
+  connectSocket().emit('room:message', { roomId, content, displayName, id });
 }
 
 export function switchRoomRole(roomId: string): void {

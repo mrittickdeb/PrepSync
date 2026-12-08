@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { setAccessToken } from '../services/api';
+import { disconnectSocket } from '../services/socket';
 import * as authService from '../services/auth.service';
 
 let refreshPromise: Promise<void> | null = null;
@@ -90,6 +91,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   logout: async () => {
     setAccessToken(null);
+    disconnectSocket();
     set({ user: null, isAuthenticated: false, isLoading: false });
     try {
       await authService.logoutUser();

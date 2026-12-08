@@ -134,16 +134,34 @@ describe('PrepSync API Integration', () => {
     expect(lookupRes.status).toBe(200);
     expect(lookupRes.body.inviteCode).toBe(roomRes.body.inviteCode);
 
+    // Partner joins as guest (initially candidate while host is interviewer)
+    const joinRes = await request(app)
+      .post(`/rooms/${roomRes.body.roomId}/join`)
+      .send({ displayName: 'Guest Partner' });
+    expect(joinRes.status).toBe(200);
+    expect(joinRes.body.participants).toHaveLength(2);
+    expect(joinRes.body.participants[0].role).toBe('interviewer');
+    expect(joinRes.body.participants[1].role).toBe('candidate');
+
+    // One click swaps roles so host becomes candidate and partner becomes interviewer
+    const swapRes = await request(app)
+      .patch(`/rooms/${roomRes.body.roomId}/role`)
+      .set('Authorization', `Bearer ${accessToken}`);
+    expect(swapRes.status).toBe(200);
+    expect(swapRes.body.participants[0].role).toBe('candidate');
+    expect(swapRes.body.participants[1].role).toBe('interviewer');
+
     const endRes = await request(app)
       .patch(`/rooms/${roomRes.body.roomId}/end`)
       .set('Authorization', `Bearer ${accessToken}`);
     expect(endRes.status).toBe(200);
 
     const sessionsRes = await request(app)
-      .get('/sessions')
+      .get('/sessions?type=peer')
       .set('Authorization', `Bearer ${accessToken}`);
     expect(sessionsRes.status).toBe(200);
     expect(Array.isArray(sessionsRes.body.sessions)).toBe(true);
+    expect(sessionsRes.body.sessions.some((s: any) => s.type === 'peer' && s.status === 'completed')).toBe(true);
   });
 
   it('creates and lists DM threads with a peer', async () => {
@@ -339,5 +357,60 @@ describe('PrepSync API Integration', () => {
     expect(followRes.body.isFollowing).toBe(true);
     expect(followRes.body.followingCount).toBe(1);
     expect(followRes.body.followersCount).toBe(1);
+  });
+
+  it('creates micro-drill AI sessions, handles active conflicts, and ends cleanly', async () => {
+    const firstRes = await request(app)
+      .post('/sessions')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send({
+        domain: 'dsa',
+        difficulty: 'medium',
+        durationMinutes: 10,
+        mode: 'drill',
+        stack: 'typescript',
+      });
+    expect(firstRes.status).toBe(201);
+    expect(firstRes.body.sessionId).toBeTruthy();
+    expect(firstRes.body.mode).toBe('drill');
+    expect(firstRes.body.stack).toBe('typescript');
+
+    // Second creation without replaceActive returns 409 + activeSessionId
+    const conflictRes = await request(app)
+      .post('/sessions')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send({
+        domain: 'backend',
+        difficulty: 'easy',
+        durationMinutes: 5,
+        mode: 'ticket',
+        stack: 'express',
+      });
+    expect(conflictRes.status).toBe(409);
+    expect(conflictRes.body.code).toBe('ACTIVE_SESSION_EXISTS');
+    expect(conflictRes.body.activeSessionId).toBe(firstRes.body.sessionId);
+
+    // Replacing active session succeeds
+    const replacedRes = await request(app)
+      .post('/sessions')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send({
+        domain: 'backend',
+        difficulty: 'easy',
+        durationMinutes: 5,
+        mode: 'ticket',
+        stack: 'express',
+        replaceActive: true,
+      });
+    expect(replacedRes.status).toBe(201);
+    expect(replacedRes.body.mode).toBe('ticket');
+
+    const endRes = await request(app)
+      .patch(`/sessions/${replacedRes.body.sessionId}/end`)
+      .set('Authorization', `Bearer ${accessToken}`);
+    expect(endRes.status).toBe(200);
+    expect(endRes.body.status).toBe('completed');
+    expect(endRes.body.evaluationReport.overallScore).toBeGreaterThanOrEqual(0);
+    expect(endRes.body.streak).toBeGreaterThanOrEqual(1);
   });
 });

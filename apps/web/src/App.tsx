@@ -15,6 +15,7 @@ import {
 } from '@/features/auth';
 import {
   LandingPage,
+  GuidesPage,
   DashboardPage,
   AIRoomPage,
   EvaluationReportPage,
@@ -67,6 +68,7 @@ export default function App() {
         <Routes>
           {/* Public routes */}
           <Route path="/" element={<LandingPage />} />
+          <Route path="/guides" element={<GuidesPage />} />
           <Route path="/login" element={<LoginPage />} />
           <Route path="/signup" element={<SignupPage />} />
           <Route path="/verify-email" element={<VerifyEmailPage />} />

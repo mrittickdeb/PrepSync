@@ -3,6 +3,7 @@ import { queryClient } from '@/lib/queryClient';
 
 const loaders = {
   landing: () => import('@/features/landing/LandingPage'),
+  guides: () => import('@/features/guides/GuidesPage'),
   dashboard: () => import('@/features/dashboard/DashboardPage'),
   aiRoom: () => import('@/features/ai-room/AIRoomPage'),
   evalReport: () => import('@/features/ai-room/EvaluationReportPage'),
@@ -25,6 +26,7 @@ const loaders = {
 };
 
 export const LandingPage = lazy(loaders.landing);
+export const GuidesPage = lazy(loaders.guides);
 export const DashboardPage = lazy(loaders.dashboard);
 export const AIRoomPage = lazy(loaders.aiRoom);
 export const EvaluationReportPage = lazy(loaders.evalReport);
@@ -58,6 +60,7 @@ function runPrefetch(key: keyof typeof loaders): void {
 /** Preloads a route's JS chunk and primes its initial data when hovering or focusing its link. */
 export function prefetchRoute(path: string): void {
   if (path.startsWith('/dashboard')) runPrefetch('dashboard');
+  else if (path.startsWith('/guides')) runPrefetch('guides');
   else if (path.startsWith('/peer-room')) runPrefetch('peerRoom');
   else if (path.startsWith('/groups')) {
     runPrefetch('groups');

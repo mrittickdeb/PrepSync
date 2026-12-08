@@ -1,5 +1,20 @@
 import api from './api';
-import type { Domain, Difficulty } from '@prepsync/shared';
+import type {
+  Domain,
+  Difficulty,
+  InterviewMode,
+  TechStack,
+  SprintMeta,
+  EvaluationReport,
+} from '@prepsync/shared';
+
+export interface CreateSessionOptions {
+  mode?: InterviewMode;
+  stack?: TechStack;
+  focusTopic?: string;
+  sprintMeta?: SprintMeta;
+  replaceActive?: boolean;
+}
 
 export interface CreateSessionResponse {
   sessionId: string;
@@ -7,6 +22,9 @@ export interface CreateSessionResponse {
   domain: Domain;
   difficulty: Difficulty;
   durationMinutes: number;
+  mode?: InterviewMode;
+  stack?: TechStack;
+  sprintMeta?: SprintMeta;
   startedAt: string;
 }
 
@@ -19,31 +37,38 @@ export interface SendMessageResponse {
 export interface EndSessionResponse {
   sessionId: string;
   status: string;
-  evaluationReport: {
-    overallScore: number;
-    dimensions: {
-      correctness: number;
-      approachQuality: number;
-      timeEfficiency: number;
-      communicationClarity: number;
-      problemDecomposition: number;
-      edgeCaseHandling: number;
-    };
-    mistakesIdentified: string[];
-    strongAnswerExample: string;
-    improvementSuggestions: string[];
-    topicsToReview: string[];
-    generatedAt: string;
-  };
+  mode?: InterviewMode;
+  stack?: TechStack;
+  sprintMeta?: SprintMeta;
+  evaluationReport: EvaluationReport;
 }
 
 export async function createSession(
   domain: Domain,
   difficulty: Difficulty,
   durationMinutes: number,
+  options: CreateSessionOptions = {},
 ): Promise<CreateSessionResponse> {
-  const { data } = await api.post('/sessions', { domain, difficulty, durationMinutes });
+  const { data } = await api.post('/sessions', {
+    domain,
+    difficulty,
+    durationMinutes,
+    ...options,
+  });
   return data;
+}
+
+export async function transcribeAudioBase64(
+  audioBase64: string,
+  filename = 'voice-answer.webm',
+  mimeType = 'audio/webm',
+): Promise<string> {
+  const { data } = await api.post<{ text: string }>('/sessions/transcribe', {
+    audioBase64,
+    filename,
+    mimeType,
+  });
+  return data.text || '';
 }
 
 export async function sendMessage(

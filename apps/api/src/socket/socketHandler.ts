@@ -107,10 +107,14 @@ export function initSocketServer(httpServer: HttpServer): Server {
       socket.emit('room:participants', { participants });
     });
 
-    socket.on('room:message', (data: { roomId: string; content: string; displayName: string }) => {
-      const { roomId, content, displayName } = data;
+    socket.on('room:message', (data: { roomId: string; content: string; displayName: string; id?: string }) => {
+      const { roomId, content, displayName, id } = data;
+      if (!roomId || !content) return;
+      if (!socket.rooms.has(`room:${roomId}`)) {
+        socket.join(`room:${roomId}`);
+      }
       io.to(`room:${roomId}`).emit('room:message', {
-        id: `${Date.now()}-${socket.id}`,
+        id: id || `${Date.now()}-${socket.id}`,
         content,
         displayName,
         timestamp: new Date().toISOString(),
@@ -461,18 +465,23 @@ export function initSocketServer(httpServer: HttpServer): Server {
     });
 
     socket.on('editor:update', (data: { roomId: string; update: number[] | Uint8Array }) => {
+      if (!socket.rooms.has(`editor:${data.roomId}`)) {
+        socket.join(`editor:${data.roomId}`);
+      }
       socket.to(`editor:${data.roomId}`).emit('editor:update', {
         update: data.update,
       });
 
-      const doc = activeDocs.get(data.roomId);
-      if (doc) {
-        try {
-          Y.applyUpdate(doc, new Uint8Array(data.update));
-          saveRoomCodeDebounced(data.roomId, doc);
-        } catch (err) {
-          console.error('[Socket] Y.applyUpdate failed:', err);
-        }
+      let doc = activeDocs.get(data.roomId);
+      if (!doc) {
+        doc = new Y.Doc();
+        activeDocs.set(data.roomId, doc);
+      }
+      try {
+        Y.applyUpdate(doc, new Uint8Array(data.update));
+        saveRoomCodeDebounced(data.roomId, doc);
+      } catch (err) {
+        console.error('[Socket] Y.applyUpdate failed:', err);
       }
     });
 
@@ -528,6 +537,9 @@ export function initSocketServer(httpServer: HttpServer): Server {
     });
 
     socket.on('whiteboard:update', (data: { roomId: string; objects: any }) => {
+      if (!socket.rooms.has(`whiteboard:${data.roomId}`)) {
+        socket.join(`whiteboard:${data.roomId}`);
+      }
       socket.to(`whiteboard:${data.roomId}`).emit('whiteboard:update', {
         objects: data.objects,
       });

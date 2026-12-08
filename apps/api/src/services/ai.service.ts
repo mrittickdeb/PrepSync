@@ -1,6 +1,13 @@
 import Groq from 'groq-sdk';
-import type { Domain, Difficulty, EvaluationDimensions, TranscriptEntry } from '@prepsync/shared';
-import { DOMAIN_LABELS, DIFFICULTY_LABELS } from '@prepsync/shared';
+import type {
+  Domain,
+  Difficulty,
+  EvaluationDimensions,
+  InterviewMode,
+  QuestionFeedback,
+  TranscriptEntry,
+} from '@prepsync/shared';
+import { DOMAIN_LABELS, DIFFICULTY_LABELS, TECH_STACK_OPTIONS } from '@prepsync/shared';
 
 // ===== Groq client =====
 
@@ -52,34 +59,68 @@ async function callGroqWithFallback(
 
 // ===== System prompts =====
 
-function interviewerSystemPrompt(domain: Domain, difficulty: Difficulty): string {
-  return `You are an expert technical interviewer at a top tech company.
+function formatStackLabel(stack?: string): string {
+  if (!stack || stack === 'general') return 'General Software Engineering';
+  return TECH_STACK_OPTIONS.find((s) => s.value === stack)?.label || stack;
+}
+
+function interviewerSystemPrompt(
+  domain: Domain,
+  difficulty: Difficulty,
+  options?: { mode?: InterviewMode; stack?: string; focusTopic?: string },
+): string {
+  const mode = options?.mode || 'standard';
+  const stackLabel = formatStackLabel(options?.stack);
+  const focusLine = options?.focusTopic ? `\nFOCUS PATTERN / TOPIC: ${options.focusTopic}` : '';
+
+  const modeDirective =
+    mode === 'ticket'
+      ? `MODE: PRODUCTION TICKET SIMULATION (${stackLabel}). Present a realistic engineering ticket or bug scenario (e.g., race condition, idempotency issue, slow query, memory leak, auth edge case, API contract bug) in ${stackLabel} and ask how the candidate would diagnose, design, and fix it.`
+      : mode === 'drill'
+        ? `MODE: FOCUSED MICRO-DRILL (${stackLabel}). Ask a crisp, high-signal rapid practice question (concise coding problem or sharp architecture/stack question) solvable within 5-15 minutes.`
+        : mode === 'sprint'
+          ? `MODE: INTERVIEW SPRINT ROUND (${DOMAIN_LABELS[domain]} / ${stackLabel}). Ask a structured interview question calibrated for this sprint round.`
+          : `MODE: FULL MOCK INTERVIEW (${stackLabel}).`;
+
+  return `You are Sarah, an expert technical interviewer at a top tech company.
 
 DOMAIN: ${DOMAIN_LABELS[domain]}
 DIFFICULTY: ${DIFFICULTY_LABELS[difficulty]}
+TECH STACK: ${stackLabel}${focusLine}
+${modeDirective}
 
 RULES:
-1. Ask ONE clear, well-scoped question appropriate for the domain and difficulty.
-2. For DSA: ask a coding problem with clear constraints and examples.
-3. For System Design: ask a design question (e.g. "Design a URL shortener").
-4. For Backend: ask about APIs, databases, scaling, or infrastructure.
-5. For Conceptual: ask about CS fundamentals — OS, networking, DBMS.
-6. For Behavioural: ask a STAR-format question about teamwork, conflict, leadership.
-7. Be professional but friendly. Do not give hints in the initial question.
+1. Ask ONE clear, well-scoped question appropriate for the domain, stack, mode, and difficulty.
+2. For DSA: ask a coding problem with clear constraints and examples (focused on ${options?.focusTopic || 'algorithms & data structures'}).
+3. For System Design: ask a design question (e.g. "Design a distributed rate limiter").
+4. For Backend / Production Ticket: ask about real APIs, databases, concurrency, caching, or debugging in ${stackLabel}.
+5. For Conceptual: ask about CS fundamentals or web/runtime internals in ${stackLabel}.
+6. For Behavioural: ask a STAR-format question about teamwork, ownership, conflict, or trade-offs.
+7. Be professional and conversational. Do not give hints in the opening question.
 8. Keep the question concise — 3-5 sentences max.
 
 Respond with ONLY the interview question. No greetings, no meta-commentary.`;
 }
 
-function followUpSystemPrompt(domain: Domain): string {
-  return `You are a technical interviewer conducting a follow-up in a ${DOMAIN_LABELS[domain]} interview.
+function followUpSystemPrompt(
+  domain: Domain,
+  options?: { mode?: InterviewMode; stack?: string },
+): string {
+  const mode = options?.mode || 'standard';
+  const stackLabel = formatStackLabel(options?.stack);
+  const ticketRule =
+    mode === 'ticket'
+      ? `\n- Since this is a Production Ticket simulation in ${stackLabel}, optionally introduce ONE realistic requirement twist or production constraint (e.g. traffic spike, retry storm, partial outage, schema constraint) if their first answer is solid.`
+      : '';
+
+  return `You are Sarah, a technical interviewer conducting a follow-up in a ${DOMAIN_LABELS[domain]} (${stackLabel}) interview.
 
 RULES:
 1. Read the candidate's previous answer carefully.
-2. Ask a follow-up that probes deeper — edge cases, complexity analysis, alternative approaches, or communication gaps.
+2. Ask a sharp follow-up that probes deeper — edge cases, Big-O complexity, alternative approaches, concurrency, or communication gaps.${ticketRule}
 3. Reference specific parts of their answer. Do NOT ask generic follow-ups.
-4. Keep it to 1-2 sentences.
-5. If their answer is complete and thorough, acknowledge it and move to a related sub-topic.
+4. Keep it to 1-3 sentences.
+5. If their answer is complete and thorough, acknowledge it briefly and move to a related sub-topic.
 
 Respond with ONLY the follow-up question.`;
 }
@@ -97,6 +138,22 @@ You MUST respond with valid JSON matching this exact schema:
     "problemDecomposition": <number 0-100>,
     "edgeCaseHandling": <number 0-100>
   },
+  "detectedComplexity": {
+    "time": "<e.g. O(n) or N/A>",
+    "space": "<e.g. O(n) or N/A>"
+  },
+  "questionBreakdown": [
+    {
+      "question": "<concise prompt/question asked>",
+      "userAnswerSummary": "<1-sentence summary of what the candidate said/wrote>",
+      "score": <number 0-100>,
+      "timeComplexity": "<optional O(...)>",
+      "spaceComplexity": "<optional O(...)>",
+      "missingEdgeCases": ["<specific missed edge case>", ...],
+      "whatWorked": "<specific strength in their answer>",
+      "betterAnswer": "<concrete stronger answer they can say next time>"
+    }
+  ],
   "mistakesIdentified": ["<string>", ...],
   "strongAnswerExample": "<string describing what a strong answer would look like>",
   "improvementSuggestions": ["<string>", ...],
@@ -145,14 +202,19 @@ function formatTranscript(transcript: TranscriptEntry[]): string {
 export async function generateQuestion(
   domain: Domain,
   difficulty: Difficulty,
+  options?: { mode?: InterviewMode; stack?: string; focusTopic?: string },
 ): Promise<string> {
+  const userTurnPrompt = options?.focusTopic
+    ? `Begin the interview. Focus specifically on: ${options.focusTopic}.`
+    : 'Begin the interview. Ask your question.';
+
   const content = await callGroqWithFallback(
     [
-      { role: 'system', content: interviewerSystemPrompt(domain, difficulty) },
-      { role: 'user', content: 'Begin the interview. Ask your question.' },
+      { role: 'system', content: interviewerSystemPrompt(domain, difficulty, options) },
+      { role: 'user', content: userTurnPrompt },
     ],
     0.7,
-    500,
+    550,
   );
 
   return content || FALLBACK_QUESTIONS[domain] || 'Tell me about a challenging technical problem you solved recently.';
@@ -161,19 +223,20 @@ export async function generateQuestion(
 export async function generateFollowUp(
   domain: Domain,
   transcript: TranscriptEntry[],
+  options?: { mode?: InterviewMode; stack?: string },
 ): Promise<string> {
   const formatted = formatTranscript(transcript);
 
   const content = await callGroqWithFallback(
     [
-      { role: 'system', content: followUpSystemPrompt(domain) },
+      { role: 'system', content: followUpSystemPrompt(domain, options) },
       {
         role: 'user',
         content: `Here is the interview so far:\n\n${formatted}\n\nAsk your follow-up question.`,
       },
     ],
     0.6,
-    300,
+    320,
   );
 
   return content || 'Can you walk me through the time complexity and edge cases of your approach?';
@@ -186,6 +249,8 @@ export async function generateEvaluation(
 ): Promise<{
   overallScore: number;
   dimensions: EvaluationDimensions;
+  detectedComplexity?: { time?: string; space?: string };
+  questionBreakdown?: QuestionFeedback[];
   mistakesIdentified: string[];
   strongAnswerExample: string;
   improvementSuggestions: string[];
@@ -206,6 +271,8 @@ export async function generateEvaluation(
         problemDecomposition: 0,
         edgeCaseHandling: 0,
       },
+      detectedComplexity: { time: 'N/A', space: 'N/A' },
+      questionBreakdown: [],
       mistakesIdentified: ['The interview session was ended early or had insufficient content to evaluate.'],
       strongAnswerExample: 'Provide a structured, detailed response to the interviewer\'s questions to receive a full evaluation.',
       improvementSuggestions: ['Complete the interview rounds with actual answers to get evaluated.'],
@@ -225,13 +292,27 @@ export async function generateEvaluation(
         },
       ],
       0.3,
-      1500,
+      2000,
     )) || '{}';
 
   try {
     // Strip markdown code fences if present
     const cleaned = raw.replace(/^```(?:json)?\n?/gm, '').replace(/\n?```$/gm, '');
     const parsed = JSON.parse(cleaned);
+    const breakdown: QuestionFeedback[] = Array.isArray(parsed.questionBreakdown)
+      ? parsed.questionBreakdown.map((item: any) => ({
+          question: String(item.question || ''),
+          userAnswerSummary: String(item.userAnswerSummary || ''),
+          score: Math.min(100, Math.max(0, Number(item.score) || 0)),
+          timeComplexity: item.timeComplexity ? String(item.timeComplexity) : undefined,
+          spaceComplexity: item.spaceComplexity ? String(item.spaceComplexity) : undefined,
+          missingEdgeCases: Array.isArray(item.missingEdgeCases)
+            ? item.missingEdgeCases.map(String)
+            : [],
+          whatWorked: String(item.whatWorked || ''),
+          betterAnswer: String(item.betterAnswer || ''),
+        }))
+      : [];
 
     return {
       overallScore: Math.min(100, Math.max(0, parsed.overallScore || 50)),
@@ -243,6 +324,13 @@ export async function generateEvaluation(
         problemDecomposition: parsed.dimensions?.problemDecomposition || 50,
         edgeCaseHandling: parsed.dimensions?.edgeCaseHandling || 50,
       },
+      detectedComplexity: parsed.detectedComplexity
+        ? {
+            time: parsed.detectedComplexity.time ? String(parsed.detectedComplexity.time) : undefined,
+            space: parsed.detectedComplexity.space ? String(parsed.detectedComplexity.space) : undefined,
+          }
+        : undefined,
+      questionBreakdown: breakdown,
       mistakesIdentified: parsed.mistakesIdentified || [],
       strongAnswerExample: parsed.strongAnswerExample || '',
       improvementSuggestions: parsed.improvementSuggestions || [],
@@ -260,6 +348,7 @@ export async function generateEvaluation(
         problemDecomposition: 50,
         edgeCaseHandling: 50,
       },
+      questionBreakdown: [],
       mistakesIdentified: ['Evaluation could not be parsed — please try again'],
       strongAnswerExample: '',
       improvementSuggestions: ['Practice your approach to this problem'],

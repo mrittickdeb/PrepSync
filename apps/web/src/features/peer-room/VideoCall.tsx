@@ -4,6 +4,7 @@ import {
   sendWebRTCOffer,
   sendWebRTCAnswer,
   sendICECandidate,
+  connectSocket,
   getSocket,
 } from '@/services/socket';
 
@@ -45,6 +46,13 @@ export default function VideoCall({ roomId, displayName }: VideoCallProps) {
   const [connecting, setConnecting] = useState(false);
   const [error, setError] = useState('');
 
+  const signalingHandlersRef = useRef<{
+    onOffer?: (data: { offer: RTCSessionDescriptionInit; socketId: string }) => void;
+    onAnswer?: (data: { answer: RTCSessionDescriptionInit }) => void;
+    onIceCandidate?: (data: { candidate: RTCIceCandidateInit }) => void;
+    onUserJoined?: () => void;
+  }>({});
+
   // Start media and signaling on mount
   useEffect(() => {
     mediaPromiseRef.current = startMedia();
@@ -78,9 +86,9 @@ export default function VideoCall({ roomId, displayName }: VideoCallProps) {
   };
 
   const setupSignaling = () => {
-    const socket = getSocket();
+    const socket = connectSocket();
 
-    socket.on('webrtc:offer', async (data: { offer: RTCSessionDescriptionInit; socketId: string }) => {
+    const onOffer = async (data: { offer: RTCSessionDescriptionInit; socketId: string }) => {
       setConnecting(true);
       try {
         if (mediaPromiseRef.current) await mediaPromiseRef.current;
@@ -93,9 +101,9 @@ export default function VideoCall({ roomId, displayName }: VideoCallProps) {
       } catch (err) {
         console.error('[WebRTC] Answer error:', err);
       }
-    });
+    };
 
-    socket.on('webrtc:answer', async (data: { answer: RTCSessionDescriptionInit }) => {
+    const onAnswer = async (data: { answer: RTCSessionDescriptionInit }) => {
       try {
         const pc = pcRef.current;
         if (pc) {
@@ -104,9 +112,9 @@ export default function VideoCall({ roomId, displayName }: VideoCallProps) {
       } catch (err) {
         console.error('[WebRTC] Set answer error:', err);
       }
-    });
+    };
 
-    socket.on('webrtc:ice-candidate', async (data: { candidate: RTCIceCandidateInit }) => {
+    const onIceCandidate = async (data: { candidate: RTCIceCandidateInit }) => {
       try {
         const pc = pcRef.current;
         if (pc && data.candidate) {
@@ -115,13 +123,18 @@ export default function VideoCall({ roomId, displayName }: VideoCallProps) {
       } catch (err) {
         console.error('[WebRTC] ICE error:', err);
       }
-    });
+    };
 
-    // When a new user joins the room, initiate the call
-    socket.on('room:user-joined', async () => {
+    const onUserJoined = async () => {
       if (mediaPromiseRef.current) await mediaPromiseRef.current;
       initiateCall();
-    });
+    };
+
+    signalingHandlersRef.current = { onOffer, onAnswer, onIceCandidate, onUserJoined };
+    socket.on('webrtc:offer', onOffer);
+    socket.on('webrtc:answer', onAnswer);
+    socket.on('webrtc:ice-candidate', onIceCandidate);
+    socket.on('room:user-joined', onUserJoined);
   };
 
   const createPeerConnection = async () => {
@@ -182,9 +195,12 @@ export default function VideoCall({ roomId, displayName }: VideoCallProps) {
     localStreamRef.current = null;
 
     const socket = getSocket();
-    socket.off('webrtc:offer');
-    socket.off('webrtc:answer');
-    socket.off('webrtc:ice-candidate');
+    const handlers = signalingHandlersRef.current;
+    if (handlers.onOffer) socket.off('webrtc:offer', handlers.onOffer);
+    if (handlers.onAnswer) socket.off('webrtc:answer', handlers.onAnswer);
+    if (handlers.onIceCandidate) socket.off('webrtc:ice-candidate', handlers.onIceCandidate);
+    if (handlers.onUserJoined) socket.off('room:user-joined', handlers.onUserJoined);
+    signalingHandlersRef.current = {};
   };
 
   const toggleVideo = useCallback(() => {

@@ -1,3 +1,4 @@
+import { useEffect, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { PageWrapper } from '@/components/layout';
@@ -14,13 +15,21 @@ import type { Domain } from '@prepsync/shared';
 
 export default function DashboardPage() {
   const user = useAuthStore((s) => s.user);
+  const fetchUser = useAuthStore((s) => s.fetchUser);
   const userName = user?.name || 'User';
   const firstName = userName.split(' ')[0];
+
+  useEffect(() => {
+    if (user?._id) {
+      fetchUser().catch(() => {});
+    }
+  }, [user?._id, fetchUser]);
 
   const { data: dashboardData } = useQuery({
     queryKey: ['dashboard-summary', user?._id],
     enabled: Boolean(user?._id),
-    staleTime: 60_000,
+    staleTime: 15_000,
+    refetchOnMount: 'always',
     queryFn: async () => {
       const [actData, sessionsRes] = await Promise.all([
         getUserActivity().catch(() => ({})),
@@ -51,7 +60,10 @@ export default function DashboardPage() {
     },
   });
 
-  const activityData = dashboardData?.activityData || {};
+  const activityData = useMemo<Record<string, number>>(
+    () => (dashboardData?.activityData as Record<string, number>) || {},
+    [dashboardData?.activityData],
+  );
   const recentSessions = dashboardData?.recentSessions || [];
   const totalSessions = dashboardData?.totalSessions || 0;
   const sessionsThisWeek = dashboardData?.sessionsThisWeek || 0;
@@ -66,7 +78,23 @@ export default function DashboardPage() {
 
   const overallReadiness = user?.readinessIndex?.overall ?? 0;
   const weeklyGoal = user?.weeklyGoal ?? 5;
-  const streak = user?.streak ?? 0;
+
+  const computedActivityStreak = useMemo(() => {
+    let countStreak = 0;
+    const today = new Date();
+    for (let offset = 0; offset < 365; offset++) {
+      const d = new Date(today);
+      d.setDate(today.getDate() - offset);
+      const localKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      const utcKey = d.toISOString().split('T')[0];
+      const count = activityData[localKey] || activityData[utcKey] || 0;
+      if (count > 0) countStreak++;
+      else if (offset > 0) break;
+    }
+    return countStreak;
+  }, [activityData]);
+
+  const streak = Math.max(user?.streak ?? 0, computedActivityStreak);
 
   return (
     <PageWrapper className="max-w-[1200px] px-4 md:px-8 py-6">

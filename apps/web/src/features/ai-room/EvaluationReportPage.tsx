@@ -3,26 +3,23 @@ import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { ScoreRing, Button, Badge, Spinner } from '@/components/ui';
 import { PageWrapper } from '@/components/layout';
 import { useToast } from '@/components/ui/Toast';
-import type { Domain, Difficulty } from '@prepsync/shared';
-import { DIFFICULTY_LABELS, DOMAIN_LABELS } from '@prepsync/shared';
+import type {
+  Domain,
+  Difficulty,
+  EvaluationReport,
+  InterviewMode,
+  TechStack,
+  SprintMeta,
+} from '@prepsync/shared';
+import {
+  DIFFICULTY_LABELS,
+  DOMAIN_LABELS,
+  INTERVIEW_MODE_OPTIONS,
+  TECH_STACK_OPTIONS,
+} from '@prepsync/shared';
+import { createSession } from '@/services/session.service';
 import { socialService } from '@/services/social.service';
 import api from '@/services/api';
-
-interface EvaluationReport {
-  overallScore: number;
-  dimensions: {
-    correctness: number;
-    approachQuality: number;
-    timeEfficiency: number;
-    communicationClarity: number;
-    problemDecomposition: number;
-    edgeCaseHandling: number;
-  };
-  mistakesIdentified: string[];
-  strongAnswerExample: string;
-  improvementSuggestions: string[];
-  topicsToReview: string[];
-}
 
 const DIMENSION_LABELS: Record<string, string> = {
   correctness: 'Correctness',
@@ -51,12 +48,16 @@ export default function EvaluationReportPage() {
     evaluationReport: EvaluationReport;
     domain: Domain;
     difficulty: Difficulty;
+    mode?: InterviewMode;
+    stack?: TechStack;
+    sprintMeta?: SprintMeta;
   } | null;
 
   const [reportState, setReportState] = useState(state);
   const [isLoading, setIsLoading] = useState(!state?.evaluationReport);
   const [error, setError] = useState<string | null>(null);
   const [sharing, setSharing] = useState(false);
+  const [startingNextRound, setStartingNextRound] = useState(false);
   const { toast } = useToast();
 
   useEffect(() => {
@@ -70,6 +71,9 @@ export default function EvaluationReportPage() {
               evaluationReport: session.evaluationReport,
               domain: session.domain,
               difficulty: session.difficulty,
+              mode: session.mode,
+              stack: session.stack,
+              sprintMeta: session.sprintMeta,
             });
           } else {
             setError(session.status === 'active' ? 'Session is still active' : 'Report not found for this session.');
@@ -108,7 +112,41 @@ export default function EvaluationReportPage() {
     );
   }
 
-  const { evaluationReport: report, domain, difficulty } = reportState;
+  const { evaluationReport: report, domain, difficulty, mode, stack, sprintMeta } = reportState;
+
+  const hasNextSprintRound =
+    sprintMeta && sprintMeta.round < sprintMeta.totalRounds && sprintMeta.rounds[sprintMeta.round];
+
+  const handleStartNextSprintRound = async () => {
+    if (!sprintMeta || startingNextRound) return;
+    const nextRoundNum = sprintMeta.round + 1;
+    const nextDomain = sprintMeta.rounds[nextRoundNum - 1] || 'systemDesign';
+    const nextSprintMeta: SprintMeta = { ...sprintMeta, round: nextRoundNum };
+    setStartingNextRound(true);
+    try {
+      const response = await createSession(nextDomain, difficulty, 20, {
+        mode: 'sprint',
+        stack: stack || 'general',
+        sprintMeta: nextSprintMeta,
+      });
+      navigate(`/ai-room/${response.sessionId}`, {
+        state: {
+          question: response.question,
+          domain: response.domain,
+          difficulty: response.difficulty,
+          durationMinutes: response.durationMinutes,
+          mode: response.mode || 'sprint',
+          stack: response.stack || stack || 'general',
+          sprintMeta: response.sprintMeta || nextSprintMeta,
+          startedAt: response.startedAt,
+        },
+      });
+    } catch {
+      toast('error', 'Failed to launch next sprint round. Please try again.');
+    } finally {
+      setStartingNextRound(false);
+    }
+  };
 
   const handleShareToFeed = async () => {
     if (sharing) return;
@@ -154,11 +192,29 @@ export default function EvaluationReportPage() {
         <div className="flex items-center justify-between mb-8">
           <div>
             <h1 className="text-display text-text-primary font-sans">Evaluation Report</h1>
-            <div className="flex items-center gap-2 mt-2">
+            <div className="flex items-center gap-2 mt-2 flex-wrap">
               <Badge variant="domain" domain={domain} />
               <span className="text-caption text-text-muted font-sans">
                 {DIFFICULTY_LABELS[difficulty]}
               </span>
+              {mode && mode !== 'standard' && (
+                <span className="px-2 py-0.5 rounded-full text-[11px] font-mono bg-bg-elevated text-text-secondary border border-border-subtle">
+                  {INTERVIEW_MODE_OPTIONS.find((m) => m.value === mode)?.label}
+                </span>
+              )}
+              {stack && stack !== 'general' && (
+                <span className="px-2 py-0.5 rounded-full text-[11px] font-mono bg-accent-dim text-accent border border-accent-border">
+                  {TECH_STACK_OPTIONS.find((s) => s.value === stack)?.label}
+                </span>
+              )}
+              {report.detectedComplexity?.time && report.detectedComplexity.time !== 'N/A' && (
+                <span className="px-2 py-0.5 rounded-full text-[11px] font-mono bg-success/10 text-success border border-success/20">
+                  Time {report.detectedComplexity.time}
+                  {report.detectedComplexity.space && report.detectedComplexity.space !== 'N/A'
+                    ? ` · Space ${report.detectedComplexity.space}`
+                    : ''}
+                </span>
+              )}
             </div>
           </div>
           <Button variant="ghost" onClick={() => navigate('/dashboard')}>
@@ -266,6 +322,79 @@ export default function EvaluationReportPage() {
             <p className="text-body text-text-secondary font-sans whitespace-pre-wrap">
               {report.strongAnswerExample}
             </p>
+          </div>
+        )}
+
+        {/* Per-Question Answer Breakdown */}
+        {report.questionBreakdown && report.questionBreakdown.length > 0 && (
+          <div className="ps-card rounded-xl p-6 mb-6">
+            <div className="flex items-center justify-between gap-2 mb-4">
+              <h3 className="text-heading text-text-primary font-sans font-semibold">
+                Per-Question Answer Breakdown
+              </h3>
+              <span className="text-caption text-text-muted font-mono">
+                {report.questionBreakdown.length} {report.questionBreakdown.length === 1 ? 'prompt' : 'prompts'}
+              </span>
+            </div>
+            <div className="space-y-4">
+              {report.questionBreakdown.map((item, idx) => (
+                <div
+                  key={idx}
+                  className="rounded-lg bg-bg-elevated border border-border-subtle p-4 space-y-2.5"
+                >
+                  <div className="flex items-start justify-between gap-3 flex-wrap">
+                    <p className="text-small font-semibold text-text-primary">
+                      <span className="font-mono text-accent mr-2">Q{idx + 1}.</span>
+                      {item.question}
+                    </p>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {item.timeComplexity && item.timeComplexity !== 'N/A' && (
+                        <span className="px-2 py-0.5 rounded bg-bg-surface border border-border-subtle text-[11px] font-mono text-text-secondary">
+                          Time {item.timeComplexity}
+                        </span>
+                      )}
+                      {item.spaceComplexity && item.spaceComplexity !== 'N/A' && (
+                        <span className="px-2 py-0.5 rounded bg-bg-surface border border-border-subtle text-[11px] font-mono text-text-secondary">
+                          Space {item.spaceComplexity}
+                        </span>
+                      )}
+                      <span className="px-2.5 py-0.5 rounded-full bg-accent-dim text-accent text-xs font-mono font-semibold">
+                        {item.score}/100
+                      </span>
+                    </div>
+                  </div>
+                  <p className="text-caption text-text-secondary">
+                    <strong className="text-success">What worked:</strong> {item.whatWorked}
+                  </p>
+                  {item.missingEdgeCases && item.missingEdgeCases.length > 0 && (
+                    <p className="text-caption text-text-secondary">
+                      <strong className="text-warning">Missing edge cases:</strong>{' '}
+                      {item.missingEdgeCases.join(' • ')}
+                    </p>
+                  )}
+                  <div className="rounded-md bg-bg-surface/80 border border-border-subtle px-3 py-2 text-caption text-text-secondary">
+                    <strong className="text-text-primary">Better phrasing:</strong> {item.betterAnswer}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Sprint Continuation Banner */}
+        {hasNextSprintRound && sprintMeta && (
+          <div className="ps-card border-accent-border bg-accent-dim/40 rounded-xl p-5 mb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <p className="text-xs font-mono text-accent uppercase tracking-wider mb-1">
+                Interview Sprint · Round {sprintMeta.round} of {sprintMeta.totalRounds} Complete
+              </p>
+              <p className="text-body text-text-primary font-semibold">
+                Up next: Round {sprintMeta.round + 1} ({DOMAIN_LABELS[sprintMeta.rounds[sprintMeta.round]]})
+              </p>
+            </div>
+            <Button onClick={handleStartNextSprintRound} isLoading={startingNextRound}>
+              Start Round {sprintMeta.round + 1} →
+            </Button>
           </div>
         )}
 

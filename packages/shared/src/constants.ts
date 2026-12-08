@@ -1,8 +1,36 @@
-import type { Domain, Difficulty } from './types';
+import type { Domain, Difficulty, InterviewMode, TechStack } from './types';
 
 // ===== Duration Options =====
-export const SESSION_DURATIONS = [20, 40, 60] as const;
+export const SESSION_DURATIONS = [5, 10, 15, 20, 40, 60] as const;
+export const DRILL_DURATIONS = [5, 10, 15] as const;
+export const STANDARD_DURATIONS = [20, 40, 60] as const;
 export type SessionDuration = (typeof SESSION_DURATIONS)[number];
+
+export const INTERVIEW_MODE_OPTIONS: {
+  value: InterviewMode;
+  label: string;
+  desc: string;
+}[] = [
+  { value: 'standard', label: 'Standard Mock', desc: 'Full structured mock interview (20–60m)' },
+  { value: 'drill', label: 'Quick Drill', desc: 'Focused rapid practice (5, 10 or 15m)' },
+  { value: 'ticket', label: 'Backend Ticket', desc: 'Debug & design a real stack ticket' },
+  { value: 'sprint', label: 'Interview Sprint', desc: '3-round DSA → System Design → Behavioural' },
+];
+
+export const TECH_STACK_OPTIONS: { value: TechStack; label: string; group: 'any' | 'frontend' | 'backend' }[] = [
+  { value: 'general', label: 'Any Stack', group: 'any' },
+  { value: 'javascript', label: 'JavaScript', group: 'frontend' },
+  { value: 'typescript', label: 'TypeScript', group: 'frontend' },
+  { value: 'react', label: 'React', group: 'frontend' },
+  { value: 'html-css', label: 'HTML & CSS', group: 'frontend' },
+  { value: 'express', label: 'Express', group: 'backend' },
+  { value: 'nestjs', label: 'NestJS', group: 'backend' },
+  { value: 'fastapi', label: 'FastAPI', group: 'backend' },
+  { value: 'spring-boot', label: 'Spring Boot', group: 'backend' },
+  { value: 'aspnet-core', label: 'ASP.NET Core', group: 'backend' },
+  { value: 'python', label: 'Python', group: 'backend' },
+  { value: 'go', label: 'Go', group: 'backend' },
+];
 
 // ===== Domain Colors =====
 export const DOMAIN_COLORS: Record<Domain, { bg: string; text: string }> = {

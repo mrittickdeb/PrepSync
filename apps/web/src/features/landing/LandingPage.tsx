@@ -1,4 +1,53 @@
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
+
+const HOW_IT_WORKS = [
+  {
+    step: '01',
+    title: 'Choose a mode & tech stack',
+    desc: 'Pick a 5, 10, or 15-minute Quick Drill, a Backend Ticket in Express, Spring Boot, FastAPI, ASP.NET Core, or NestJS, or a 3-round Sprint.',
+  },
+  {
+    step: '02',
+    title: 'Solve with Voice + Live Code',
+    desc: 'Speak naturally using built-in browser voice I/O or type and execute multi-language code while the AI probes edge cases.',
+  },
+  {
+    step: '03',
+    title: 'Review Big-O & Per-Question Feedback',
+    desc: 'Get Time/Space complexity badges, missing edge cases, strong answer rewrites, and a 6-dimension readiness report immediately.',
+  },
+];
+
+const STACK_CHIPS = [
+  'JavaScript',
+  'TypeScript',
+  'React',
+  'Express',
+  'Spring Boot',
+  'FastAPI',
+  'ASP.NET Core',
+  'NestJS',
+];
+
+const FAQS = [
+  {
+    q: 'Is PrepSync really free?',
+    a: 'Yes. AI interviews, 5/10/15-minute drills, backend stack tickets, voice practice, 1-on-1 WebRTC peer rooms, and community feeds are 100% free with no credit card required.',
+  },
+  {
+    q: 'How realistic is the AI interviewer?',
+    a: 'The interviewer adapts to your stack and difficulty, asks clarifying follow-ups when an answer skips trade-offs, and injects requirement changes in backend tickets.',
+  },
+  {
+    q: 'Can I practice out loud?',
+    a: 'Yes. Toggle Voice On in the AI room to hear questions read aloud and click Speak to answer using zero-cost browser speech recognition with server fallback.',
+  },
+  {
+    q: 'What stacks and tracks can I practice?',
+    a: 'Practice DSA coding, System Design, CS Fundamentals, Behavioural, plus stack-specific Backend Tickets across Express, Spring Boot, FastAPI, ASP.NET Core, and NestJS.',
+  },
+];
 
 const FEATURES = [
   {
@@ -28,6 +77,8 @@ const FEATURES = [
 ];
 
 export default function LandingPage() {
+  const [openFaq, setOpenFaq] = useState<number | null>(0);
+
   return (
     <div className="min-h-screen bg-bg-base text-text-primary relative overflow-x-hidden">
       {/* Subtle grid + radial ambient glow */}
@@ -56,8 +107,9 @@ export default function LandingPage() {
 
           <nav className="hidden md:flex items-center gap-7 text-caption font-sans font-medium text-text-secondary">
             <a href="#features" className="hover:text-text-primary transition-colors">Platform</a>
-            <a href="#preview" className="hover:text-text-primary transition-colors">Preview</a>
-            <a href="#community" className="hover:text-text-primary transition-colors">Community Hub</a>
+            <a href="#how-it-works" className="hover:text-text-primary transition-colors">How it works</a>
+            <Link to="/guides" className="hover:text-text-primary transition-colors">Guides</Link>
+            <a href="#faq" className="hover:text-text-primary transition-colors">FAQ</a>
           </nav>
 
           <div className="flex items-center gap-3">
@@ -154,15 +206,18 @@ async function allowRequest(userId: string) {
               </pre>
               <div className="grid grid-cols-3 gap-2 text-center">
                 {[
-                  { label: 'Correctness', score: '92' },
-                  { label: 'Complexity', score: '86' },
-                  { label: 'Clarity', score: '89' },
+                  { label: 'Correctness', score: '9/10' },
+                  { label: 'Time O(n)', score: '9/10' },
+                  { label: 'Readiness', score: '8/10' },
                 ].map((m) => (
                   <div key={m.label} className="p-2.5 rounded-lg bg-bg-surface border border-border-subtle">
                     <p className="text-heading font-mono font-semibold text-text-primary">{m.score}</p>
                     <p className="text-[10px] text-text-muted font-sans">{m.label}</p>
                   </div>
                 ))}
+              </div>
+              <div className="rounded-lg bg-bg-surface/90 border border-border-subtle px-3 py-2 text-[11px] font-mono text-warning">
+                Missing edge case: What if traffic bursts exceed clock skew boundaries?
               </div>
             </div>
 
@@ -212,7 +267,7 @@ async function allowRequest(userId: string) {
           </h2>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-10">
           {FEATURES.map((f) => (
             <div key={f.title} className="ps-card ps-card-interactive rounded-2xl p-6 flex flex-col gap-3">
               <span
@@ -226,6 +281,82 @@ async function allowRequest(userId: string) {
             </div>
           ))}
         </div>
+
+        {/* Supported Stack Chips */}
+        <div className="ps-card rounded-2xl p-6 mb-16 flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div>
+            <p className="text-small font-semibold text-text-primary">
+              Stack-Specific Backend Tickets & Drills
+            </p>
+            <p className="text-caption text-text-muted">
+              5, 10, or 15-minute drills · 3-round Sprints · Voice & Code execution
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {STACK_CHIPS.map((s) => (
+              <span
+                key={s}
+                className="px-3 py-1 rounded-full bg-bg-elevated border border-border-subtle text-xs font-mono text-text-secondary"
+              >
+                {s}
+              </span>
+            ))}
+          </div>
+        </div>
+
+        {/* How It Works */}
+        <div id="how-it-works" className="mb-16">
+          <div className="text-center mb-8">
+            <p className="text-[11px] font-mono uppercase tracking-widest text-accent mb-2">
+              A clear practice loop
+            </p>
+            <h2 className="text-display font-sans font-semibold tracking-tight text-text-primary">
+              How PrepSync works
+            </h2>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {HOW_IT_WORKS.map((item) => (
+              <div key={item.step} className="ps-card rounded-2xl p-6 flex flex-col gap-2.5">
+                <span className="text-xs font-mono font-bold text-accent">{item.step}</span>
+                <h3 className="text-title font-sans font-semibold text-text-primary">{item.title}</h3>
+                <p className="text-small text-text-secondary leading-relaxed">{item.desc}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* FAQ Accordion */}
+        <div id="faq" className="max-w-3xl mx-auto">
+          <div className="text-center mb-8">
+            <h2 className="text-display font-sans font-semibold tracking-tight text-text-primary">
+              Frequently asked questions
+            </h2>
+          </div>
+          <div className="space-y-3">
+            {FAQS.map((item, idx) => {
+              const isOpen = openFaq === idx;
+              return (
+                <div key={item.q} className="ps-card rounded-xl overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => setOpenFaq(isOpen ? null : idx)}
+                    className="w-full px-5 py-4 flex items-center justify-between gap-4 text-left cursor-pointer"
+                  >
+                    <span className="text-body font-semibold text-text-primary">{item.q}</span>
+                    <span className="text-accent font-mono text-lg shrink-0">
+                      {isOpen ? '−' : '+'}
+                    </span>
+                  </button>
+                  {isOpen && (
+                    <div className="px-5 pb-4 text-small text-text-secondary leading-relaxed border-t border-border-subtle/60 pt-3">
+                      {item.a}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
       </section>
 
       {/* Footer CTA */}
@@ -237,6 +368,7 @@ async function allowRequest(userId: string) {
             <span>Interview Preparation Infrastructure</span>
           </div>
           <div className="flex items-center gap-5">
+            <Link to="/guides" className="hover:text-text-primary transition-colors">Interview Guides</Link>
             <Link to="/signup" className="hover:text-text-primary transition-colors">Create Account</Link>
             <Link to="/login" className="hover:text-text-primary transition-colors">Sign In</Link>
           </div>

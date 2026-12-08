@@ -34,8 +34,6 @@ export default function ActivityHeatmap({ data = {}, weeks = 52 }: ActivityHeatm
     const monthLabelsMap: { week: number; label: string }[] = [];
 
     let total = 0;
-    let streak = 0;
-    let streakBroken = false;
 
     for (let w = 0; w < weeks; w++) {
       const week: { date: string; count: number; day: number }[] = [];
@@ -51,16 +49,6 @@ export default function ActivityHeatmap({ data = {}, weeks = 52 }: ActivityHeatm
 
         if (current <= today) {
           total += count;
-          if (!streakBroken) {
-            const diff = Math.floor((today.getTime() - current.getTime()) / (1000 * 60 * 60 * 24));
-            if (diff <= streak && count > 0) {
-              streak++;
-            } else if (diff === 0 && count > 0) {
-              streak++;
-            } else if (diff > 0 && count === 0) {
-              streakBroken = true;
-            }
-          }
         }
 
         week.push({ date: dateStr, count, day: d });
@@ -71,6 +59,24 @@ export default function ActivityHeatmap({ data = {}, weeks = 52 }: ActivityHeatm
         }
       }
       grid.push(week);
+    }
+
+    // Walk backward from today so active streaks aren't broken by empty older days
+    let streak = 0;
+    for (let offset = 0; offset < totalDays; offset++) {
+      const check = new Date(today);
+      check.setDate(today.getDate() - offset);
+      const yyyy = check.getFullYear();
+      const mm = String(check.getMonth() + 1).padStart(2, '0');
+      const dd = String(check.getDate()).padStart(2, '0');
+      const dateStr = `${yyyy}-${mm}-${dd}`;
+      const utcDateStr = check.toISOString().split('T')[0];
+      const count = data[dateStr] || data[utcDateStr] || 0;
+      if (count > 0) {
+        streak++;
+      } else if (offset > 0) {
+        break;
+      }
     }
 
     return { grid, monthLabels: monthLabelsMap, totalSessions: total, currentStreak: streak };

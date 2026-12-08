@@ -3,18 +3,99 @@ import { ApiError } from '../middleware/error';
 
 // Wandbox API — free, no API key required
 const WANDBOX_URL = 'https://wandbox.org/api/compile.json';
+const WANDBOX_LIST_URL = 'https://wandbox.org/api/list.json';
+const COMPILER_CACHE_TTL_MS = 60 * 60 * 1000;
 
-// Map language names to Wandbox compiler identifiers
-const COMPILER_MAP: Record<string, { compiler: string; filename: string }> = {
-  javascript: { compiler: 'nodejs-20.17.0', filename: 'main.js' },
-  typescript: { compiler: 'typescript-5.6.2', filename: 'main.ts' },
-  python: { compiler: 'cpython-3.14.0', filename: 'main.py' },
-  java: { compiler: 'openjdk-jdk-22+36', filename: 'Main.java' },
-  cpp: { compiler: 'gcc-13.2.0', filename: 'main.cpp' },
-  c: { compiler: 'gcc-13.2.0-c', filename: 'main.c' },
-  go: { compiler: 'go-1.23.2', filename: 'main.go' },
-  rust: { compiler: 'rust-1.81.0', filename: 'main.rs' },
+interface CompilerSpec {
+  compiler: string;
+  filename: string;
+  wandboxLang: string;
+}
+
+// Updated live compiler defaults + Wandbox language names for dynamic resolution
+const COMPILER_MAP: Record<string, CompilerSpec> = {
+  javascript: { compiler: 'nodejs-20.17.0', filename: 'main.js', wandboxLang: 'JavaScript' },
+  typescript: { compiler: 'typescript-5.6.2', filename: 'main.ts', wandboxLang: 'TypeScript' },
+  python: { compiler: 'cpython-3.14.10', filename: 'main.py', wandboxLang: 'Python' },
+  java: { compiler: 'openjdk-jdk-22+36', filename: 'Main.java', wandboxLang: 'Java' },
+  cpp: { compiler: 'gcc-13.2.0', filename: 'main.cpp', wandboxLang: 'C++' },
+  c: { compiler: 'gcc-13.2.0-c', filename: 'main.c', wandboxLang: 'C' },
+  go: { compiler: 'go-1.27.4', filename: 'main.go', wandboxLang: 'Go' },
+  rust: { compiler: 'rust-1.100.0', filename: 'main.rs', wandboxLang: 'Rust' },
 };
+
+const LANGUAGE_ALIASES: Record<string, string> = {
+  js: 'javascript',
+  node: 'javascript',
+  ts: 'typescript',
+  py: 'python',
+  'c++': 'cpp',
+};
+
+let resolvedCompilersCache: Record<string, string> | null = null;
+let cacheExpiresAt = 0;
+
+async function resolveCompiler(language: string, forceRefresh = false): Promise<string> {
+  const spec = COMPILER_MAP[language];
+  if (!spec) return '';
+
+  if (forceRefresh || !resolvedCompilersCache || Date.now() > cacheExpiresAt) {
+    try {
+      const listRes = await fetch(WANDBOX_LIST_URL);
+      if (listRes.ok) {
+        const list = (await listRes.json()) as Array<{ name: string; language: string }>;
+        const nextCache: Record<string, string> = {};
+        for (const [key, cfg] of Object.entries(COMPILER_MAP)) {
+          const candidates = list.filter((entry) => entry.language === cfg.wandboxLang);
+          // Prefer stable non-head release (avoid python2.7-head or nightly head unless no release exists)
+          const preferred =
+            candidates.find((c) => !c.name.includes('head') && !c.name.includes('2.7')) ||
+            candidates[0];
+          nextCache[key] = preferred?.name || cfg.compiler;
+        }
+        resolvedCompilersCache = nextCache;
+        cacheExpiresAt = Date.now() + COMPILER_CACHE_TTL_MS;
+      }
+    } catch {
+      // Keep fallback defaults if Wandbox list endpoint fails
+    }
+  }
+
+  return resolvedCompilersCache?.[language] || spec.compiler;
+}
+
+function prepareSourceForWandbox(language: string, sourceCode: string): string {
+  // Wandbox saves Java files as prog.java, so `public class Main` fails unless non-public
+  if (language === 'java') {
+    return sourceCode.replace(/\bpublic\s+((?:final\s+)?class\s+(?!prog\b))/g, '$1');
+  }
+  return sourceCode;
+}
+
+async function runOnWandbox(
+  code: string,
+  compiler: string,
+  stdin: string,
+): Promise<{ ok: boolean; status: number; text?: string; json?: any }> {
+  const res = await fetch(WANDBOX_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      code,
+      compiler,
+      stdin,
+      'compiler-option-raw': '',
+      'runtime-option-raw': '',
+      save: false,
+    }),
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => 'Unknown error');
+    return { ok: false, status: res.status, text };
+  }
+  const json = (await res.json()) as any;
+  return { ok: true, status: res.status, json };
+}
 
 // ===== POST /code/submit — Submit code for execution =====
 export async function submitCode(
@@ -32,41 +113,35 @@ export async function submitCode(
       stdin?: string;
     };
 
+    const normalizedLang = LANGUAGE_ALIASES[language?.trim().toLowerCase() || ''] || language?.trim().toLowerCase() || '';
+
     if (!sourceCode?.trim()) throw ApiError.badRequest('Source code is required');
-    if (!language || !COMPILER_MAP[language]) {
+    if (!normalizedLang || !COMPILER_MAP[normalizedLang]) {
       throw ApiError.badRequest('Unsupported language');
     }
 
-    const { compiler } = COMPILER_MAP[language];
+    const preparedCode = prepareSourceForWandbox(normalizedLang, sourceCode);
+    let compiler = await resolveCompiler(normalizedLang);
+    let exec = await runOnWandbox(preparedCode, compiler, stdin || '');
 
-    const wandboxRes = await fetch(WANDBOX_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        code: sourceCode,
-        compiler,
-        stdin: stdin || '',
-        'compiler-option-raw': '',
-        'runtime-option-raw': '',
-        save: false,
-      }),
-    });
-
-    if (!wandboxRes.ok) {
-      const text = await wandboxRes.text().catch(() => 'Unknown error');
-      throw ApiError.badRequest(`Code execution service error: ${wandboxRes.status} ${text}`);
+    // If Wandbox updated a compiler tag, refresh list and retry once
+    if (!exec.ok && exec.status === 400) {
+      compiler = await resolveCompiler(normalizedLang, true);
+      exec = await runOnWandbox(preparedCode, compiler, stdin || '');
     }
 
-    const result = (await wandboxRes.json()) as any;
+    // Retry once on transient Wandbox container fork error (exit code 126)
+    if (exec.ok && Number(exec.json?.status) === 126) {
+      exec = await runOnWandbox(preparedCode, compiler, stdin || '');
+    }
 
-    // Wandbox response fields:
-    //   status: exit code (0 = success)
-    //   signal: signal name if killed
-    //   compiler_output / compiler_error / compiler_message
-    //   program_output / program_error / program_message
+    if (!exec.ok) {
+      throw ApiError.badRequest(`Code execution service error: ${exec.status} ${exec.text}`);
+    }
 
+    const result = exec.json;
     const exitCode = Number(result.status ?? -1);
-    const isSuccess = exitCode === 0 && !result.signal;
+    const isSuccess = exitCode === 0 && !result.signal && !result.compiler_error;
 
     let statusDesc = 'Unknown';
     if (result.signal) {
@@ -84,7 +159,7 @@ export async function submitCode(
       status: statusDesc,
       stdout: result.program_output || '',
       stderr: result.program_error || '',
-      compileOutput: result.compiler_message || result.compiler_output || '',
+      compileOutput: result.compiler_message || result.compiler_error || result.compiler_output || '',
       time: null,
       memory: null,
     });

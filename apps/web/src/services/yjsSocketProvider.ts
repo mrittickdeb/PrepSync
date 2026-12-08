@@ -9,6 +9,7 @@ export class YjsSocketProvider {
   private doc: Y.Doc;
 
   // Track event listener references to detach them properly
+  private _onConnect: () => void;
   private _onUpdate: (update: Uint8Array, origin: any) => void;
   private _onAwarenessUpdate: (changes: any, origin: any) => void;
   private _onSocketEditorUpdate: (data: { update: ArrayBuffer | Uint8Array }) => void;
@@ -19,6 +20,10 @@ export class YjsSocketProvider {
     this.roomId = roomId;
     this.doc = doc;
     this.awareness = new awarenessProtocol.Awareness(doc);
+
+    if (!this.socket.connected) {
+      this.socket.connect();
+    }
 
     // 1. Listen for local Yjs document changes and send to Socket
     this._onUpdate = (update: Uint8Array, origin: any) => {
@@ -54,16 +59,28 @@ export class YjsSocketProvider {
     };
     this.socket.on('editor:awareness', this._onSocketEditorAwareness);
 
-    // Join the specific editor socket room
-    this.socket.emit('editor:join', { roomId: this.roomId });
-    
-    // Optional: Request sync for late joiners (though full P2P sync might need explicit sync steps in complex apps)
-    // For this simple implementation, the backend would relay, but doesn't persist.
+    // 5. Join editor socket room now & automatically rejoin on reconnect
+    this._onConnect = () => {
+      this.socket.emit('editor:join', { roomId: this.roomId });
+      if (this.doc.getText('monaco').length > 0) {
+        this.socket.emit('editor:update', {
+          roomId: this.roomId,
+          update: Array.from(Y.encodeStateAsUpdate(this.doc)),
+        });
+      }
+    };
+    this.socket.on('connect', this._onConnect);
+    if (this.socket.connected) {
+      this._onConnect();
+    } else {
+      this.socket.emit('editor:join', { roomId: this.roomId });
+    }
   }
 
   destroy() {
     this.doc.off('update', this._onUpdate);
     this.awareness.off('update', this._onAwarenessUpdate);
+    this.socket.off('connect', this._onConnect);
     this.socket.off('editor:update', this._onSocketEditorUpdate);
     this.socket.off('editor:awareness', this._onSocketEditorAwareness);
     this.awareness.destroy();

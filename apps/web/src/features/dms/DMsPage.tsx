@@ -280,14 +280,19 @@ export default function DMsPage() {
     fetchMessages(activeThreadId);
 
     // Connect socket for instant real-time delivery
+    let onConnectHandler: (() => void) | null = null;
     try {
       const socket = connectSocket();
       socketRef.current = socket;
-      socket.emit('dm:join', { threadId: activeThreadId });
-      
-      if (user?._id) {
-        socket.emit('dm:mark_read', { threadId: activeThreadId, userId: user._id });
-      }
+
+      onConnectHandler = () => {
+        socket.emit('dm:join', { threadId: activeThreadId });
+        if (user?._id) {
+          socket.emit('dm:mark_read', { threadId: activeThreadId, userId: user._id });
+        }
+      };
+      socket.on('connect', onConnectHandler);
+      onConnectHandler();
 
       socket.on('dm:message', (newMsg: DMMessageData) => {
         if (newMsg.threadId === activeThreadId) {
@@ -330,6 +335,7 @@ export default function DMsPage() {
 
     return () => {
       if (socketRef.current) {
+        if (onConnectHandler) socketRef.current.off('connect', onConnectHandler);
         socketRef.current.emit('dm:leave', { threadId: activeThreadId });
         socketRef.current.off('dm:message');
         socketRef.current.off('dm:read');

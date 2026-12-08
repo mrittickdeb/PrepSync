@@ -14,6 +14,6 @@ router.post('/rooms', requireAuth, createRoom);
 router.get('/rooms/:inviteCode', optionalAuth, getRoomByCode);
 router.post('/rooms/:id/join', optionalAuth, joinRoom);
 router.patch('/rooms/:id/end', optionalAuth, endRoom);
-router.patch('/rooms/:id/role', requireAuth, switchRole);
+router.patch('/rooms/:id/role', optionalAuth, switchRole);
 
 export default router;

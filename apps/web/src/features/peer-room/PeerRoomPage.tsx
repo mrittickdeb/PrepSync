@@ -12,6 +12,7 @@ import {
   type RoomParticipant,
 } from '@/services/room.service';
 import { useAuthStore } from '@/stores/authStore';
+import { queryClient } from '@/lib/queryClient';
 import { submitCode } from '@/services/code.service';
 import {
   connectSocket,
@@ -46,6 +47,7 @@ export default function PeerRoomPage() {
   const [inviteCode, setInviteCode] = useState('');
   const [participants, setParticipants] = useState<RoomParticipant[]>([]);
   const [loading, setLoading] = useState(false);
+  const [switchingRole, setSwitchingRole] = useState(false);
   const [error, setError] = useState('');
   const [joinCode, setJoinCode] = useState('');
   const [ending, setEnding] = useState(false);
@@ -68,68 +70,122 @@ export default function PeerRoomPage() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [urlCode]);
 
-  // Socket.io lifecycle for active room
+  // Preload lazy editor/whiteboard/call bundles once a room is joined
   useEffect(() => {
     if (view === 'lobby' || view === 'active') {
       loadCodeEditor();
       loadWhiteboard();
       loadVideoCall();
     }
-    if ((view === 'active' || view === 'lobby') && roomId) {
-      const socket = connectSocket();
+  }, [view]);
+
+  // Fallback lobby check so host always transitions when a partner joins even if socket was reconnecting
+  useEffect(() => {
+    if (view !== 'lobby' || !inviteCode) return;
+    const timer = setInterval(() => {
+      handleLookupRoom(inviteCode, true);
+    }, 3500);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, inviteCode]);
+
+  // Keep Socket.io joined to room across lobby->active transitions and reconnects
+  const viewRef = useRef(view);
+  const inviteCodeRef = useRef(inviteCode);
+  useEffect(() => {
+    viewRef.current = view;
+  }, [view]);
+  useEffect(() => {
+    inviteCodeRef.current = inviteCode;
+  }, [inviteCode]);
+
+  const isJoinedView = view === 'lobby' || view === 'active';
+
+  useEffect(() => {
+    if (!roomId || !isJoinedView) return;
+
+    const socket = connectSocket();
+
+    const rejoinRoom = () => {
       socketJoinRoom(roomId, participantDisplayName);
+    };
 
-      socket.on('room:message', (msg) => {
-        setChatMessages((prev) => [...prev, msg]);
-      });
+    const onRoomMessage = (msg: { id: string; content: string; displayName: string; timestamp: string }) => {
+      setChatMessages((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
+    };
 
-      socket.on('room:partner-joined', (data) => {
-        if (Array.isArray(data?.participants)) {
-          setParticipants(data.participants);
-        }
-        if (data?.status === 'active') {
-          setView('active');
-        }
-      });
+    const onPartnerJoined = (data: { participants?: RoomParticipant[]; status?: string }) => {
+      if (Array.isArray(data?.participants)) {
+        setParticipants(data.participants);
+      }
+      if (data?.status === 'active') {
+        setView('active');
+      }
+    };
 
-      socket.on('room:user-joined', (data) => {
-        setChatMessages((prev) => [...prev, {
-          id: `sys-${Date.now()}`,
+    const onUserJoined = (data: { displayName: string }) => {
+      setChatMessages((prev) => [
+        ...prev,
+        {
+          id: `sys-${Date.now()}-${Math.random()}`,
           content: `${data.displayName} joined the room`,
           displayName: 'System',
           timestamp: new Date().toISOString(),
-        }]);
-        
-        // If we are waiting in the lobby and someone joins, refresh the room to move to 'active' view
-        if (view === 'lobby' && inviteCode) {
-          handleLookupRoom(inviteCode, true);
-        }
-      });
+        },
+      ]);
 
-      socket.on('room:user-left', (data) => {
-        setChatMessages((prev) => [...prev, {
-          id: `sys-${Date.now()}`,
+      if (viewRef.current === 'lobby' && inviteCodeRef.current) {
+        handleLookupRoom(inviteCodeRef.current, true);
+      }
+    };
+
+    const onUserLeft = (data: { displayName: string }) => {
+      setChatMessages((prev) => [
+        ...prev,
+        {
+          id: `sys-${Date.now()}-${Math.random()}`,
           content: `${data.displayName} left the room`,
           displayName: 'System',
           timestamp: new Date().toISOString(),
-        }]);
-      });
+        },
+      ]);
+    };
 
-      socket.on('room:ended', () => {
-        setView('ended');
-      });
+    const onRoomEnded = () => {
+      void useAuthStore.getState().fetchUser().catch(() => {});
+      void queryClient.invalidateQueries({ queryKey: ['sessions-history'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] });
+      setView('ended');
+    };
 
-      return () => {
-        socketLeaveRoom(roomId);
-        socket.off('room:message');
-        socket.off('room:partner-joined');
-        socket.off('room:user-joined');
-        socket.off('room:user-left');
-        socket.off('room:ended');
-      };
-    }
+    const onRoleSwitched = (data: { participants?: RoomParticipant[] }) => {
+      if (Array.isArray(data?.participants)) {
+        setParticipants(data.participants);
+      }
+    };
+
+    socket.on('connect', rejoinRoom);
+    socket.on('room:message', onRoomMessage);
+    socket.on('room:partner-joined', onPartnerJoined);
+    socket.on('room:user-joined', onUserJoined);
+    socket.on('room:user-left', onUserLeft);
+    socket.on('room:role-switched', onRoleSwitched);
+    socket.on('room:ended', onRoomEnded);
+
+    rejoinRoom();
+
+    return () => {
+      socketLeaveRoom(roomId);
+      socket.off('connect', rejoinRoom);
+      socket.off('room:message', onRoomMessage);
+      socket.off('room:partner-joined', onPartnerJoined);
+      socket.off('room:user-joined', onUserJoined);
+      socket.off('room:user-left', onUserLeft);
+      socket.off('room:role-switched', onRoleSwitched);
+      socket.off('room:ended', onRoomEnded);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view, roomId, participantDisplayName, inviteCode]);
+  }, [roomId, participantDisplayName, isJoinedView]);
 
   // Auto-scroll chat
   useEffect(() => {
@@ -192,6 +248,9 @@ export default function PeerRoomPage() {
     setEnding(true);
     try {
       await endRoom(roomId);
+      await useAuthStore.getState().fetchUser().catch(() => {});
+      void queryClient.invalidateQueries({ queryKey: ['sessions-history'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] });
       setView('ended');
     } catch {
       toast('warning', 'Session ended locally (could not sync with server).');
@@ -201,14 +260,18 @@ export default function PeerRoomPage() {
   };
 
   const handleSwitchRole = useCallback(async () => {
+    if (switchingRole || !roomId) return;
+    setSwitchingRole(true);
     try {
       const result = await switchRole(roomId);
       setParticipants(result.participants);
-      toast('success', 'Roles switched!');
+      toast('success', 'Roles swapped!');
     } catch {
       toast('error', 'Failed to switch roles.');
+    } finally {
+      setSwitchingRole(false);
     }
-  }, [roomId, toast]);
+  }, [roomId, switchingRole, toast]);
 
   const handleCopyCode = () => {
     navigator.clipboard.writeText(inviteCode);
@@ -217,8 +280,19 @@ export default function PeerRoomPage() {
   };
 
   const handleSendChat = () => {
-    if (!chatInput.trim()) return;
-    sendRoomMessage(roomId, chatInput.trim(), user?.name || 'User');
+    const trimmed = chatInput.trim();
+    if (!trimmed || !roomId) return;
+    const msgId = `msg-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    setChatMessages((prev) => [
+      ...prev,
+      {
+        id: msgId,
+        content: trimmed,
+        displayName: participantDisplayName,
+        timestamp: new Date().toISOString(),
+      },
+    ]);
+    sendRoomMessage(roomId, trimmed, participantDisplayName, msgId);
     setChatInput('');
   };
 
@@ -259,9 +333,13 @@ export default function PeerRoomPage() {
     }
   };
 
-  const myRole = participants.find(
-    (p) => !p.isGuest && p.displayName === (user?.name || ''),
-  )?.role || 'candidate';
+  const myParticipant =
+    participants.find((p) =>
+      user
+        ? !p.isGuest && p.displayName === user.name
+        : p.isGuest && p.displayName === participantDisplayName,
+    ) || participants.find((p) => p.displayName === participantDisplayName);
+  const myRole = myParticipant?.role || 'candidate';
 
   // ===== CREATE VIEW =====
   if (view === 'create') {
@@ -431,7 +509,7 @@ export default function PeerRoomPage() {
             </span>
           </div>
           <div className="flex items-center gap-2">
-            <Button size="sm" variant="secondary" onClick={handleSwitchRole}>
+            <Button size="sm" variant="secondary" onClick={handleSwitchRole} isLoading={switchingRole}>
               Switch Roles
             </Button>
             <Button size="sm" variant="danger" onClick={handleEndRoom} isLoading={ending}>
@@ -464,7 +542,7 @@ export default function PeerRoomPage() {
                       'px-3 py-1.5 rounded-lg max-w-[90%]',
                       msg.displayName === 'System'
                         ? 'bg-transparent text-center w-full max-w-full'
-                        : msg.displayName === (user?.name || '')
+                        : msg.displayName === participantDisplayName
                           ? 'bg-accent/10 ml-auto'
                           : 'bg-bg-overlay',
                     )}>
@@ -519,7 +597,12 @@ export default function PeerRoomPage() {
               </button>
             </div>
             <div className="flex-1 min-h-0 relative">
-              <div className={clsx('absolute inset-0', activePanel === 'editor' ? 'flex flex-col' : 'hidden')}>
+              <div
+                className={clsx(
+                  'absolute inset-0 flex flex-col',
+                  activePanel === 'editor' ? 'visible z-10' : 'invisible pointer-events-none z-0',
+                )}
+              >
                 <Suspense fallback={null}>
                   <CodeEditor
                     roomId={roomId}
@@ -531,7 +614,12 @@ export default function PeerRoomPage() {
                   />
                 </Suspense>
               </div>
-              <div className={clsx('absolute inset-0', activePanel === 'whiteboard' ? 'flex flex-col' : 'hidden')}>
+              <div
+                className={clsx(
+                  'absolute inset-0 flex flex-col',
+                  activePanel === 'whiteboard' ? 'visible z-10' : 'invisible pointer-events-none z-0',
+                )}
+              >
                 <Suspense fallback={null}>
                   <Whiteboard roomId={roomId} initialState={initialWhiteboardState} />
                 </Suspense>

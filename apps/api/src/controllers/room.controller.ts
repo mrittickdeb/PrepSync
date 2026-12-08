@@ -1,6 +1,8 @@
 import { Request, Response, NextFunction } from 'express';
 import crypto from 'crypto';
 import Room from '../models/Room';
+import Session from '../models/Session';
+import { User } from '../models';
 import { ApiError } from '../middleware/error';
 
 // ===== Helpers =====
@@ -227,6 +229,61 @@ export async function endRoom(
     room.endedAt = new Date();
     await room.save();
 
+    // Persist a completed peer Session record (idempotent per roomId) & update participant streaks
+    try {
+      const started = room.createdAt ? new Date(room.createdAt) : new Date();
+      const ended = room.endedAt;
+      const elapsedMins = Math.round((ended.getTime() - started.getTime()) / 60000);
+      const durationMinutes = Math.max(5, Math.min(120, elapsedMins || 20));
+      const partnerParticipant = room.participants.find(
+        (p) => p.userId && p.userId.toString() !== room.createdBy.toString(),
+      );
+
+      await Session.findOneAndUpdate(
+        { roomId: room._id },
+        {
+          $setOnInsert: {
+            type: 'peer',
+            roomId: room._id,
+            userId: room.createdBy,
+            peerId: partnerParticipant?.userId,
+            domain: 'dsa',
+            difficulty: 'medium',
+            durationMinutes,
+            startedAt: started,
+            endedAt: ended,
+            status: 'completed',
+            transcript: room.code
+              ? [{ role: 'user', content: room.code, timestamp: ended, type: 'code' }]
+              : [],
+          },
+        },
+        { upsert: true, new: true },
+      );
+
+      const registeredIds = Array.from(
+        new Set(room.participants.filter((p) => p.userId).map((p) => p.userId!.toString())),
+      );
+      const today = new Date().toDateString();
+      const yesterday = new Date(Date.now() - 86400000).toDateString();
+      await Promise.all(
+        registeredIds.map(async (uid) => {
+          const participantUser = await User.findById(uid);
+          if (!participantUser) return;
+          const lastActive = participantUser.lastActiveDate
+            ? new Date(participantUser.lastActiveDate).toDateString()
+            : '';
+          if (lastActive !== today || (participantUser.streak || 0) === 0) {
+            participantUser.streak = lastActive === yesterday ? (participantUser.streak || 0) + 1 : 1;
+            participantUser.lastActiveDate = new Date();
+            await participantUser.save();
+          }
+        }),
+      );
+    } catch (err) {
+      console.error('Failed to record peer session history:', err);
+    }
+
     try {
       // Use dynamic import or require to avoid circular dependency if getIO is imported at top
       const { getIO } = require('../socket/socketHandler');
@@ -252,40 +309,49 @@ export async function switchRole(
   next: NextFunction,
 ): Promise<void> {
   try {
-    const user = req.user;
-    if (!user) throw ApiError.unauthorized();
-
+    const user = req.user as any;
     const { id } = req.params;
 
     const room = await Room.findById(id);
     if (!room) throw ApiError.notFound('Room not found');
 
-    if (room.status !== 'active') {
-      res.json({
-        roomId: room._id,
-        participants: room.participants.map((p) => ({
-          displayName: p.displayName,
-          role: p.role,
-          isGuest: p.isGuest,
-        })),
-      });
-      return;
+    if (user && room.participants.some((p) => p.userId)) {
+      const isParticipant = room.participants.some(
+        (p) => p.userId && p.userId.toString() === user._id.toString(),
+      );
+      if (!isParticipant) {
+        throw ApiError.forbidden('You are not a participant of this room');
+      }
     }
 
-    // Swap roles for all participants
-    room.participants.forEach((p) => {
-      p.role = p.role === 'interviewer' ? 'candidate' : 'interviewer';
-    });
+    // Swap roles atomically in one click so one participant is always interviewer and the other is candidate
+    if (room.participants.length > 0) {
+      const nextPrimaryRole = room.participants[0].role === 'interviewer' ? 'candidate' : 'interviewer';
+      const oppositeRole = nextPrimaryRole === 'interviewer' ? 'candidate' : 'interviewer';
+      room.participants.forEach((p, idx) => {
+        p.role = idx === 0 ? nextPrimaryRole : oppositeRole;
+      });
+      await room.save();
+    }
 
-    await room.save();
+    const mappedParticipants = room.participants.map((p) => ({
+      displayName: p.displayName,
+      role: p.role,
+      isGuest: p.isGuest,
+    }));
+
+    try {
+      const { getIO } = require('../socket/socketHandler');
+      getIO().to(`room:${room._id}`).emit('room:role-switched', {
+        participants: mappedParticipants,
+      });
+    } catch (e) {
+      console.error('Failed to emit room:role-switched via socket', e);
+    }
 
     res.json({
       roomId: room._id,
-      participants: room.participants.map((p) => ({
-        displayName: p.displayName,
-        role: p.role,
-        isGuest: p.isGuest,
-      })),
+      participants: mappedParticipants,
     });
   } catch (error) {
     next(error);

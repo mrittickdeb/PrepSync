@@ -4,7 +4,7 @@ import { Button } from '@/components/ui';
 import { clsx } from 'clsx';
 import * as Y from 'yjs';
 import { MonacoBinding } from 'y-monaco';
-import { getSocket } from '@/services/socket';
+import { connectSocket } from '@/services/socket';
 import { YjsSocketProvider } from '@/services/yjsSocketProvider';
 import { useAuthStore } from '@/stores/authStore';
 
@@ -47,19 +47,19 @@ export default function CodeEditor({
   const providerRef = useRef<YjsSocketProvider | null>(null);
   const bindingRef = useRef<MonacoBinding | null>(null);
 
-  // Initialize Yjs and socket provider
+  // Initialize Yjs and socket provider (stable per roomId so auth/displayName updates never reset the doc)
   useEffect(() => {
     const doc = new Y.Doc();
     ydocRef.current = doc;
 
-    const socket = getSocket();
+    const socket = connectSocket();
     const provider = new YjsSocketProvider(socket, roomId, doc);
     providerRef.current = provider;
 
     // Set local cursor awareness state
     const myColor = USER_COLORS[Math.floor(Math.random() * USER_COLORS.length)];
     provider.awareness.setLocalStateField('user', {
-      name: user?.name || 'Guest',
+      name: user?.name || 'Peer',
       color: myColor,
     });
 
@@ -74,11 +74,23 @@ export default function CodeEditor({
     configMap.observe(updateLocalLanguage);
 
     return () => {
+      configMap.unobserve(updateLocalLanguage);
       if (bindingRef.current) bindingRef.current.destroy();
       provider.destroy();
       doc.destroy();
     };
-  }, [roomId, user?.name]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [roomId]);
+
+  useEffect(() => {
+    if (providerRef.current && user?.name) {
+      const prev = providerRef.current.awareness.getLocalState()?.user || {};
+      providerRef.current.awareness.setLocalStateField('user', {
+        ...prev,
+        name: user.name,
+      });
+    }
+  }, [user?.name]);
 
   // Dynamically update model language to prevent Monaco model recreation and keep Yjs binding alive
   useEffect(() => {
